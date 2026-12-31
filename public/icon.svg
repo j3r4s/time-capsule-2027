@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <path fill="#2450d3" d="M0 0h64v64H0z"/>
+  <path fill="#7f9ef2" stroke="#c9d7ff" stroke-width="2.4" d="M18 17h28v3c0 3 7 4 7 11v19q0 8-8 8H19q-8 0-8-8V31c0-7 7-8 7-11Z"/>
+  <path fill="none" stroke="white" stroke-width="2.4" stroke-linecap="round" d="M20 26q-4 2-4 6v5"/>
+  <path fill="#a6e4c6" d="m29 36 15-6 3 7-15 6Z"/>
+  <path fill="#ffd84a" d="m15 46 14-6 3.5 8L19 54Z"/>
+  <path fill="#ffabc8" d="m31 43 17 3-1.5 8-17-3Z"/>
+  <clipPath id="cloth">
+    <path d="M15 13l1-5q.5-3 5-3h22q4.5 0 5 3l1 5 4 7q-3 2-6 1t-6 0-6 0-6 0-6 0-6 0q-3 1-6-1Z"/>
+  </clipPath>
+  <g clip-path="url(#cloth)">
+    <path fill="#d5341f" d="M10 4h44v19H10z"/>
+    <path fill="white" fill-opacity=".48" d="M18 4h4v19h-4zm8 0h4v19h-4zm8 0h4v19h-4zm8 0h4v19h-4z"/>
+    <path fill="white" fill-opacity=".48" d="M10 7h44v4H10zm0 8h44v4H10z"/>
+    <path fill="white" d="M18 7h4v4h-4zm8 0h4v4h-4zm8 0h4v4h-4zm8 0h4v4h-4zM18 15h4v4h-4zm8 0h4v4h-4zm8 0h4v4h-4zm8 0h4v4h-4z"/>
+  </g>
+  <path fill="none" stroke="#ffd84a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M15 12.5q17 2 34 0M32 14c-10-12-13 5 0 0 13 5 10-12 0 0l-3.5 6m3.5-6 4 6"/>
+</svg>

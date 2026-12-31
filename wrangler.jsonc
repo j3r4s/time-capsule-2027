@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "time-capsule-2027",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-30",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "2027.srnk1.eu", "custom_domain": true }],
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/c/*"]
+  },
+  // The Resend key is a secret: npx wrangler secret put RESEND_API_KEY
+  "vars": {
+    "SITE_URL": "https://2027.srnk1.eu",
+    "MAIL_FROM": "The 2027 jar <jar@2027.srnk1.eu>",
+    "LOCK_AT": "2027-01-31T12:00:00Z"
+  },
+  "d1_databases": [{ "binding": "DB", "database_name": "time-capsule-2027-eu", "database_id": "81531e39-15c7-4257-81db-0566e6ed1af5", "migrations_dir": "migrations" }],
+  "ratelimits": [
+    { "name": "AUTH_LIMIT", "namespace_id": "202701", "simple": { "limit": 6, "period": 60 } },
+    { "name": "WRITE_LIMIT", "namespace_id": "202702", "simple": { "limit": 40, "period": 60 } },
+    { "name": "STATS_LIMIT", "namespace_id": "202703", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "triggers": { "crons": ["*/10 * * * *"] },
+  // Errors only. Request logs would record who visited which jar.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false }, "traces": { "enabled": false } }
+}

@@ -1,0 +1,193 @@
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import gsap from 'gsap';
+import Matter from 'matter-js';
+import { calm, paperColor } from './api.ts';
+import { FLOOR, H, keepIn, LEFT, makeSlip, MOUTH, RIGHT, STEP, W, walls } from './physics.ts';
+
+// Real slips of paper in a real jar: DOM elements moved by Matter.js.
+// The idea of driving page elements with physics comes from Fancy Components' Gravity (MIT, danielpetho/fancy).
+const { Body, Composite, Constraint, Engine, Sleeping } = Matter;
+
+export type Slip = { id: string; text: string };
+
+// With `onOpen`, tapping a slip opens it. Dragging one never does.
+export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: boolean; label: string; onOpen?: (id: string) => void }) {
+  const root = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const lid = useRef<SVGSVGElement>(null);
+  const sim = useRef<{ engine: Matter.Engine; bodies: Map<string, Matter.Body>; walls: Matter.Body[]; wake: () => void; closeLid: (() => void) | null } | null>(null);
+  const grab = useRef<Matter.Constraint | null>(null);
+  const press = useRef({ id: 0, x: 0, y: 0, moved: false });
+  const expected = useRef(slips.length);
+  expected.current = slips.length;
+
+  useLayoutEffect(() => {
+    const fit = () => stage.current!.style.setProperty('--fit', String(root.current!.clientWidth / W));
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(root.current!);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const engine = Engine.create({ enableSleeping: true });
+    engine.gravity.y = 1.1;
+    const bodies = new Map<string, Matter.Body>();
+    let frame = 0, last = 0, debt = 0, visible = true;
+    const place = () => bodies.forEach((body, id) => {
+      const el = stage.current?.querySelector<HTMLElement>(`[data-slip="${id}"]`);
+      if (el) { el.style.transform = `translate(${body.position.x}px, ${body.position.y}px) translate(-50%, -50%) rotate(${body.angle}rad)`; el.style.opacity = body.position.y > -30 ? '1' : '0'; }
+    });
+    const step = () => { Engine.update(engine, STEP); bodies.forEach(keepIn); };
+    // The lid waits until every slip is inside, however slowly the device draws.
+    let waiting = 0;
+    const tryLid = () => {
+      const s = sim.current;
+      if (!s?.closeLid || bodies.size !== expected.current) return;
+      if (++waiting < 400 && [...bodies.values()].some((b) => b.position.y < MOUTH + 14)) return;
+      const close = s.closeLid;
+      s.closeLid = null; waiting = 0;
+      close();
+    };
+    const loop = (t: number) => {
+      debt = Math.min(debt + (last ? t - last : STEP), 100);
+      last = t;
+      for (; debt >= STEP; debt -= STEP) step();
+      place();
+      tryLid();
+      // Stops completely once everything has settled, so an idle page uses no battery.
+      const busy = grab.current || (sim.current?.closeLid && bodies.size) || [...bodies.values()].some((b) => !b.isSleeping);
+      frame = busy && visible ? requestAnimationFrame(loop) : 0;
+    };
+    const wake = () => {
+      if (calm() && !grab.current) { for (let i = 0; i < 500; i++) step(); place(); waiting = 400; tryLid(); return; }
+      if (!frame && visible) { last = 0; frame = requestAnimationFrame(loop); }
+    };
+    const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (visible) wake(); });
+    observer.observe(root.current!);
+    sim.current = { engine, bodies, walls: [], wake, closeLid: null };
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); Engine.clear(engine); sim.current = null; };
+  }, []);
+
+  // Before the slips effect, so the mouth is open when a new slip falls in.
+  useEffect(() => {
+    const s = sim.current!, el = lid.current!, first = !s.walls.length;
+    const build = (shut: boolean) => {
+      s.walls.forEach((w) => Composite.remove(s.engine.world, w));
+      s.walls = walls(shut);
+      Composite.add(s.engine.world, s.walls);
+      s.bodies.forEach((b) => { if (shut && b.position.y < MOUTH + 14) Body.setPosition(b, { x: W / 2, y: MOUTH + 14 }); Sleeping.set(b, false); });
+      s.wake();
+    };
+    const away = { x: 74, y: -46, rotation: 15 }, on = { x: 0, y: 0, rotation: 0 };
+    let tween: gsap.core.Tween | undefined;
+    if (first) gsap.set(el, away);
+    if (first || !closed) build(false);
+    if (!closed) {
+      el.classList.add('is-off');
+      if (!first) tween = gsap.to(el, { ...away, duration: calm() ? 0 : 0.35, ease: 'power2.out' });
+    } else {
+      s.closeLid = () => {
+        el.classList.remove('is-off');
+        if (calm()) { gsap.set(el, on); build(true); return; }
+        tween = gsap.to(el, { ...on, duration: 0.45, ease: 'power2.in', onComplete: () => build(true) });
+      };
+      s.wake();
+    }
+    return () => { s.closeLid = null; tween?.kill(); };
+  }, [closed]);
+
+  // Slips are measured, so wait for the handwriting font before giving them a body.
+  const [ready, setReady] = useState(false);
+  useEffect(() => { document.fonts.load('550 17px "Shantell Sans Variable"').finally(() => setReady(true)); }, []);
+
+  const key = slips.map((s) => s.id).join();
+  useEffect(() => {
+    if (!ready) return;
+    const s = sim.current!;
+    s.bodies.forEach((body, id) => { if (!slips.some((x) => x.id === id)) { Composite.remove(s.engine.world, body); s.bodies.delete(id); } });
+    let fresh = 0;
+    for (const slip of slips) {
+      if (s.bodies.has(slip.id)) continue;
+      const el = stage.current!.querySelector<HTMLElement>(`[data-slip="${slip.id}"]`)!;
+      const n = fresh++;
+      const body = makeSlip(W / 2 + (Math.random() - 0.5) * 110, -20 - n * 46, el.offsetWidth, el.offsetHeight, (Math.random() - 0.5) * 0.8);
+      s.bodies.set(slip.id, body);
+      Composite.add(s.engine.world, body);
+    }
+    s.bodies.forEach((b) => Sleeping.set(b, false));
+    s.wake();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, ready]);
+
+  const point = (e: PointerEvent) => {
+    const box = stage.current!.getBoundingClientRect(), scale = box.width / W;
+    return { x: Math.min(RIGHT - 8, Math.max(LEFT + 8, (e.clientX - box.left) / scale)), y: Math.min(FLOOR - 8, Math.max(MOUTH + 12, (e.clientY - box.top) / scale)) };
+  };
+  const pick = (e: PointerEvent<HTMLElement>, id: string) => {
+    const s = sim.current, body = s?.bodies.get(id);
+    if (!s || !body || e.button) return;
+    // A second finger takes over, so the first note falls instead of hanging in the air.
+    drop();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    s.bodies.forEach((b) => Sleeping.set(b, false));
+    const p = point(e);
+    grab.current = Constraint.create({ pointA: p, bodyB: body, pointB: { x: p.x - body.position.x, y: p.y - body.position.y }, stiffness: 0.12, damping: 0.1, length: 0 });
+    Composite.add(s.engine.world, grab.current);
+    s.wake();
+  };
+  const move = (e: PointerEvent) => {
+    if (!grab.current || e.pointerId !== press.current.id) return;
+    if (Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 6) press.current.moved = true;
+    grab.current.pointA = point(e);
+  };
+  const drop = (e?: PointerEvent) => { if (e && e.pointerId !== press.current.id) return; if (grab.current && sim.current) Composite.remove(sim.current.engine.world, grab.current); grab.current = null; };
+  const shake = () => {
+    const s = sim.current!;
+    s.bodies.forEach((b) => {
+      Sleeping.set(b, false);
+      Body.setVelocity(b, { x: (Math.random() - 0.5) * 16, y: -7 - Math.random() * 7 });
+      Body.setAngularVelocity(b, (Math.random() - 0.5) * 0.3);
+    });
+    s.wake();
+  };
+
+  const size = slips.length > 24 ? 'is-tiny' : slips.length > 9 ? 'is-small' : '';
+  return (
+    <div className="jar" ref={root}>
+      <div className={`jar-stage ${size}`} ref={stage}>
+        <svg className="jar-glass" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
+          <ellipse cx="160" cy="385" rx="142" ry="11" fill="#12266b" opacity=".38" />
+          <path d="M62 44h196v24c0 12 40 20 40 58v214c0 26-20 44-46 44H68c-26 0-46-18-46-44V126c0-38 40-46 40-58z" fill="#7f9ef2" fillOpacity=".42" stroke="#c9d7ff" strokeWidth="3" />
+          <path d="M34 336c0 24 14 38 36 38h180c22 0 36-14 36-38" fill="none" stroke="#fff" strokeOpacity=".35" strokeWidth="3" />
+        </svg>
+        <ul className="jar-slips" aria-label={label}>
+          {slips.map((s) => (
+            <li key={s.id} data-slip={s.id} className={`slip ${paperColor(s.id)}`} onPointerDown={(e) => pick(e, s.id)} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} onLostPointerCapture={drop}
+              // detail is 0 for the keyboard and screen readers, which never drag.
+              onClick={(e) => { if (e.detail === 0 || !press.current.moved) onOpen?.(s.id); }}>{onOpen ? <button type="button">{s.text}</button> : s.text}</li>
+          ))}
+        </ul>
+        <svg className="jar-shine" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
+          <path d="M44 138c0-18 8-26 18-32" fill="none" stroke="#fff" strokeOpacity=".75" strokeWidth="8" strokeLinecap="round" />
+          <path d="M44 162v120" stroke="#fff" strokeOpacity=".5" strokeWidth="8" strokeLinecap="round" />
+          <path d="M280 300v30" stroke="#fff" strokeOpacity=".4" strokeWidth="6" strokeLinecap="round" />
+          <path d="M60 52h200M60 62h200" stroke="#fff" strokeOpacity=".4" strokeWidth="2" />
+        </svg>
+        <svg className="jar-lid is-off" ref={lid} viewBox="0 0 240 104" aria-hidden="true">
+          <defs>
+            <pattern id="gingham" width="20" height="20" patternUnits="userSpaceOnUse">
+              <path fill="#fff" d="M0 0h20v20H0z" /><path fill="#d5341f" fillOpacity=".6" d="M0 0h10v20H0z" /><path fill="#d5341f" fillOpacity=".6" d="M0 0h20v10H0z" />
+            </pattern>
+          </defs>
+          <path d="M34 20C40 6 60 4 120 4s80 2 86 16l5 34 25 34c-12 12-20 4-30 10-10 6-18-5-29 0-10 5-18-6-28 0-11 6-19-5-29 0-11 5-18-6-28 0-11 5-19-6-29 0-10 5-18-4-29-10L4 88l25-34z" fill="url(#gingham)" />
+          <path d="M29 54h182l5 7H24z" fill="#14286f" fillOpacity=".16" />
+          <path d="M28 54c50 8 134 8 184 0" fill="none" stroke="#ffd84a" strokeWidth="5" strokeLinecap="round" />
+          <path d="M120 60c-20-20-34-8-24 0 6 5 16 3 24 0 20-20 34-8 24 0-6 5-16 3-24 0l-12 24m12-24 14 22" fill="none" stroke="#ffd84a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </div>
+      {slips.length > 0 && <button type="button" className="quiet jar-shake" onClick={shake}>Shake the jar</button>}
+    </div>
+  );
+}

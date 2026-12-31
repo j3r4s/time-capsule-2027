@@ -1,0 +1,39 @@
+{
+  "name": "time-capsule-2027",
+  "version": "0.2.0",
+  "private": true,
+  "description": "A jar of predictions for your friend group, sealed until December 31, 2027.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "vite build && node scripts/licenses.mjs",
+    "dev": "vite build && node scripts/licenses.mjs && wrangler d1 migrations apply DB --local && wrangler dev --local-upstream localhost:8787 --var SITE_URL:http://localhost:8787",
+    "test": "node --test test/*.test.ts",
+    "funnel": "node scripts/funnel.mjs",
+    "typecheck": "tsc --noEmit",
+    "deploy": "grep -q ^VITE_OPERATOR=. .env.local && grep -q ^VITE_CONTACT=. .env.local && npm run typecheck && npm test && vite build && node scripts/licenses.mjs && wrangler d1 migrations apply DB --remote && wrangler deploy"
+  },
+  "dependencies": {
+    "@fontsource-variable/hanken-grotesk": "^6.0.2",
+    "@fontsource-variable/shantell-sans": "^6.0.2",
+    "@fontsource/bagel-fat-one": "^6.0.1",
+    "@gsap/react": "^2.1.2",
+    "cobe": "^2.2.1",
+    "gsap": "^3.15.1",
+    "lenis": "^1.3.32",
+    "matter-js": "^0.20.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tlock-js": "^0.9.0"
+  },
+  "devDependencies": {
+    "@types/matter-js": "^0.20.2",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "wrangler": "^4.177.0"
+  }
+}

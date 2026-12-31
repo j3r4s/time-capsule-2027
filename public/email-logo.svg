@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.2" baseProfile="tiny-ps" viewBox="0 0 48 48">
+  <title>The 2027 jar</title>
+  <path fill="#2450d3" d="M0 0h48v48H0z"/>
+  <g transform="translate(8 7.5)">
+    <path fill="#7f9ef2" stroke="#c9d7ff" stroke-width="1.6" d="M9 8h14c0 5 5 4 5 10v8q0 5-5 5H9q-5 0-5-5v-8c0-6 5-5 5-10Z"/>
+    <path fill="#ffffff" d="M8 16h2v5H8z"/>
+    <path fill="#ffd84a" d="M7 23l10-4 2 5-10 4Z"/>
+    <path fill="#ffabc8" d="M16 21l9 2-1 5-9-2Z"/>
+    <path fill="#d5341f" d="M7 7V5q0-4 3-4h12q3 0 3 4v2l3 4q-3 2-6 1t-6 0-6 0-6-1Z"/>
+    <path fill="#ffffff" d="M10 2h3v3h-3zM19 2h3v3h-3zM8 9h3v2H8zM14.5 9h3v2h-3zM21 9h3v2h-3z"/>
+    <path fill="#ffd84a" d="M6 6h20v2H6z"/>
+  </g>
+</svg>

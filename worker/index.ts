@@ -1,0 +1,456 @@
+import { openMail, signInMail, type Mail } from './emails.ts';
+import { DRAND, MIRRORS, roundFor } from '../src/drand.ts';
+import { DEVICES, SOURCES, STEPS } from '../src/steps.ts';
+
+const MIN = 60_000, DAY = 86_400_000;
+// The server only sees ciphertext, so it can limit size but not content. Browsers check the content.
+const LIMITS = { data: 9_000, name: 400, answers: 14_000, people: 50, waiting: 100, body: 20_480 };
+const LAST_OPENING = Date.parse('2028-12-31T12:00:00Z');
+const LOGIN_TTL = 15 * MIN, SESSION_TTL = 30 * DAY;
+const LOGINS_PER_EMAIL = 3; // per LOGIN_TTL
+const LOGINS_PER_DAY = 80; // site-wide, to stay inside Resend's free 100 emails a day. Raise it with your plan.
+const COOKIE = '__Host-session';
+const HEADERS = {
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
+  'Strict-Transport-Security': 'max-age=31536000',
+  'Referrer-Policy': 'same-origin',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'X-Content-Type-Options': 'nosniff',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+
+type Capsule = { id: string; data: string; owner_hash: string; user_id: string | null; lock_at: number; open_at: number };
+type Entry = { id: string; name: string; answers: string; released: string | null; token_hash: string; user_id: string | null; approved: number };
+type Viewer = { user: User | null; hashes: string[] };
+type User = { id: string; email: string; remind: number };
+type Json = Record<string, unknown>;
+type Result = { status?: number; data?: unknown; cookie?: string };
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+class MailError extends Error {
+  retry: boolean;
+  constructor(status: number, name: string) { super(`Resend ${status} ${name}`); this.retry = status === 429 || status >= 500; }
+}
+
+function secret(bytes: number) {
+  const raw = crypto.getRandomValues(new Uint8Array(bytes));
+  return btoa(String.fromCharCode(...raw)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+// Every token is random and long, so a fast hash is enough. Only hashes are stored.
+async function sha256(s: string) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+// Tokens someone holds without an account. Hashes are compared, so timing reveals nothing usable.
+async function heldHashes(req: Request) {
+  const tokens = req.headers.get('authorization')?.match(/^Bearer ([\w-]+(?:,[\w-]+)?)$/)?.[1].split(',') ?? [];
+  return Promise.all(tokens.map(sha256));
+}
+const owns = (v: Viewer, c: Capsule) => Boolean(v.user && c.user_id === v.user.id) || v.hashes.includes(c.owner_hash);
+const wrote = (v: Viewer, e: Entry) => Boolean(v.user && e.user_id === v.user.id) || v.hashes.includes(e.token_hash);
+
+function sealed(value: unknown, max: number) {
+  if (typeof value !== 'string' || value.length < 38 || value.length > max || !/^[\w-]+$/.test(value)) throw new HttpError(400, 'That was not encrypted properly. Reload the page and try again.');
+  return value;
+}
+function emailAddress(value: unknown) {
+  const s = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (s.length > 254 || !/^[^\s@<>()[\]\\,;:"]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s)) throw new HttpError(400, 'That email address does not look right. Check it and try again.');
+  return s;
+}
+
+async function readJson(req: Request): Promise<Json> {
+  if (!/^application\/json\b/.test(req.headers.get('content-type') ?? '')) throw new HttpError(415, 'Send JSON.');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = req.body?.getReader();
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > LIMITS.body) { await reader.cancel(); throw new HttpError(413, 'That is too much text for one jar.'); }
+    chunks.push(value);
+  }
+  try {
+    const body: unknown = JSON.parse(await new Blob(chunks as BlobPart[]).text());
+    if (body && typeof body === 'object' && !Array.isArray(body)) return body as Json;
+  } catch { /* reported below */ }
+  throw new HttpError(400, 'That request was not valid JSON.');
+}
+
+function logError(event: string, err: unknown) {
+  console.error(JSON.stringify({ event, message: err instanceof Error ? err.message : String(err) }));
+}
+
+export function createWorker(clock: () => number = Date.now, post: typeof fetch = (...args) => fetch(...args)) {
+  async function send(env: Env, to: string, mail: Mail, idempotencyKey: string, headers?: Record<string, string>) {
+    if (!env.RESEND_API_KEY) {
+      // Local development only: the live site must never put sign-in links in its logs.
+      if (env.SITE_URL.startsWith('http://localhost:')) return console.log(`[email to ${to}] ${mail.subject}\n${mail.text}`);
+      throw new Error('RESEND_API_KEY is not set');
+    }
+    const res = await post('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ from: env.MAIL_FROM, to: [to], ...mail, headers }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw new MailError(res.status, (await res.json<{ name?: string }>().catch(() => null))?.name ?? '');
+    await res.body?.cancel();
+  }
+
+  async function currentUser(req: Request, env: Env) {
+    const token = req.headers.get('cookie')?.split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
+    if (!token) return null;
+    return env.DB.prepare('SELECT u.id, u.email, u.remind FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires_at > ?')
+      .bind(await sha256(token), clock()).first<User>();
+  }
+  async function findCapsule(env: Env, id: string) {
+    const c = await env.DB.prepare('SELECT * FROM capsules WHERE id = ?').bind(id).first<Capsule>();
+    if (!c) throw new HttpError(404, 'This jar does not exist. It may have been deleted, or the link is incomplete.');
+    return c;
+  }
+  // drand publishes the value that unlocks answers. Two mirrors must agree before it is kept,
+  // and browsers cannot unlock anything with a wrong one.
+  async function beacon(env: Env, openAt: number) {
+    const round = roundFor(openAt);
+    const kept = await env.DB.prepare('SELECT signature FROM beacons WHERE round = ?').bind(round).first<{ signature: string }>();
+    if (kept) return kept.signature;
+    const found = (await Promise.all(MIRRORS.map(async (host) => {
+      try {
+        const res = await post(`${host}/${DRAND.hash}/public/${round}`, { signal: AbortSignal.timeout(4_000) });
+        const b = await res.json<{ round: number; signature: string }>();
+        return res.ok && b.round === round && /^[0-9a-f]{96}$/.test(b.signature) ? b.signature : null;
+      } catch { return null; }
+    }))).filter((s) => s !== null);
+    const agreed = found.find((s, i) => found.indexOf(s) !== i);
+    if (agreed) await env.DB.prepare('INSERT OR IGNORE INTO beacons (round, signature) VALUES (?, ?)').bind(round, agreed).run();
+    return agreed ?? found[0] ?? null;
+  }
+
+  // Strangers with the link get only what the join form needs. Names go to approved people,
+  // answers go to approved people after opening. Everything here is still ciphertext.
+  async function view(env: Env, c: Capsule, v: Viewer) {
+    const now = clock(), opened = now >= c.open_at, owner = owns(v, c);
+    const { results } = await env.DB.prepare('SELECT * FROM entries WHERE capsule_id = ? ORDER BY created_at, rowid').bind(c.id).all<Entry>();
+    const member = owner || results.some((e) => e.approved && wrote(v, e));
+    return {
+      id: c.id, data: c.data, lockAt: c.lock_at, openAt: c.open_at, now, locked: now >= c.lock_at, opened, owner, member,
+      ...(opened && member && { beacon: await beacon(env, c.open_at) }),
+      entries: results.filter((e) => owner || wrote(v, e) || (member && e.approved)).map((e) => ({
+        id: e.id, name: e.name, mine: wrote(v, e), approved: Boolean(e.approved),
+        ...(opened && member && e.approved && { answers: e.answers, released: e.released }),
+      })),
+    };
+  }
+
+  async function requestLogin(req: Request, env: Env): Promise<Result> {
+    const email = emailAddress((await readJson(req)).email);
+    const now = clock();
+    const token = secret(32), hash = await sha256(token);
+    // One statement, so parallel requests cannot slip past either limit.
+    const { meta } = await env.DB.prepare(`INSERT INTO login_tokens (hash, email, created_at, expires_at)
+      SELECT ?1, ?2, ?3, ?4
+      WHERE (SELECT count(*) FROM login_tokens WHERE email = ?2 AND created_at > ?5) < ?6
+        AND (SELECT count(*) FROM login_tokens WHERE created_at > ?7) < ?8`)
+      .bind(hash, email, now, now + LOGIN_TTL, now - LOGIN_TTL, LOGINS_PER_EMAIL, now - DAY, LOGINS_PER_DAY).run();
+    if (!meta.changes) throw new HttpError(429, 'Too many sign-in emails were sent. Use the latest one, or try again later.');
+    try {
+      await send(env, email, signInMail(`${env.SITE_URL}/signin#${token}`), `login-${hash}`);
+    } catch (err) {
+      logError('sign_in_mail_failed', err);
+      await env.DB.prepare('UPDATE login_tokens SET expires_at = 0 WHERE hash = ?').bind(hash).run();
+      throw new HttpError(503, 'The email could not be sent. Check the address, or try again in a few minutes.');
+    }
+    return { data: { ok: true } };
+  }
+
+  async function verifyLogin(req: Request, env: Env): Promise<Result> {
+    const { token, confirm } = await readJson(req);
+    const hash = await sha256(typeof token === 'string' ? token : '');
+    const now = clock();
+    const expired = new HttpError(400, 'This sign-in link was already used or has expired. Ask for a new one.');
+    if (confirm !== true) {
+      // Shows whose account this is before signing in, and keeps mail scanners from using up the link.
+      const row = await env.DB.prepare('SELECT email FROM login_tokens WHERE hash = ? AND expires_at > ?').bind(hash, now).first<{ email: string }>();
+      if (!row) throw expired;
+      return { data: { email: row.email } };
+    }
+    // Rows are kept until cleanup so the rate limits still count used links.
+    const row = await env.DB.prepare('UPDATE login_tokens SET expires_at = 0 WHERE hash = ? AND expires_at > ? RETURNING email').bind(hash, now).first<{ email: string }>();
+    if (!row) throw expired;
+    const user = await env.DB.prepare(`INSERT INTO users (id, email, unsubscribe, created_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT (email) DO UPDATE SET email = excluded.email RETURNING id`).bind(secret(12), row.email, secret(24), now).first<{ id: string }>();
+    if (!user) throw new Error('User was not created');
+    const session = secret(32);
+    await env.DB.prepare('INSERT INTO sessions (hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(session), user.id, now + SESSION_TTL).run();
+    return { data: { email: row.email }, cookie: `${COOKIE}=${session}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL / 1000}` };
+  }
+
+  // The person who runs the site, signed in with the address in the OWNER_EMAIL secret. Without it, nobody.
+  const runsSite = (env: Env, user: User | null) => Boolean(user && env.OWNER_EMAIL && user.email === env.OWNER_EMAIL.trim().toLowerCase());
+
+  async function ownerOnly(req: Request, env: Env, url: URL, user: User | null): Promise<Result> {
+    // Same answer as a page that does not exist.
+    if (!runsSite(env, user)) throw new HttpError(404, 'Not found.');
+    const now = clock();
+    if (url.pathname === '/api/owner/stats' && req.method === 'GET') {
+      const days = Math.min(366, Math.max(1, Math.trunc(Number(url.searchParams.get('days'))) || 30));
+      const [rows, totals, opening] = await env.DB.batch([
+        env.DB.prepare('SELECT day, kind, step, source, device, n FROM stats WHERE day > ? ORDER BY day').bind(new Date(now - days * DAY).toISOString().slice(0, 10)),
+        env.DB.prepare(`SELECT (SELECT count(*) FROM capsules) AS jars, (SELECT count(*) FROM capsules WHERE open_at <= ?) AS opened,
+          (SELECT count(*) FROM entries WHERE approved = 1) AS people, (SELECT count(*) FROM entries WHERE approved = 0) AS waiting, (SELECT count(*) FROM users) AS accounts`).bind(now),
+        env.DB.prepare('SELECT open_at, count(*) AS jars FROM capsules GROUP BY open_at ORDER BY jars DESC, open_at LIMIT 12'),
+      ]);
+      return { data: { rows: rows.results, totals: totals.results[0], opening: opening.results } };
+    }
+    const id = url.pathname.match(/^\/api\/owner\/jars\/([\w-]+)$/)?.[1];
+    if (id && req.method === 'DELETE') {
+      await findCapsule(env, id);
+      await env.DB.batch([env.DB.prepare('DELETE FROM entries WHERE capsule_id = ?').bind(id), env.DB.prepare('DELETE FROM capsules WHERE id = ?').bind(id)]);
+      return { status: 204 };
+    }
+    throw new HttpError(404, 'Not found.');
+  }
+
+  async function account(req: Request, env: Env, path: string, user: User | null): Promise<Result> {
+    const signedOut = `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`;
+    if (path === '/api/me' && req.method === 'GET') {
+      if (!user) return { data: null };
+      const { results } = await env.DB.prepare(`SELECT c.id, c.data, c.user_id IS ?1 AS owner,
+          (SELECT count(*) FROM entries WHERE capsule_id = c.id AND approved = 1) AS people,
+          (SELECT count(*) FROM entries WHERE capsule_id = c.id AND approved = 0) AS waiting
+        FROM capsules c WHERE c.user_id = ?1 OR EXISTS (SELECT 1 FROM entries e WHERE e.capsule_id = c.id AND e.user_id = ?1)
+        ORDER BY c.created_at DESC LIMIT 200`).bind(user.id).all<{ id: string; data: string; owner: number; people: number; waiting: number }>();
+      return { data: { email: user.email, remind: Boolean(user.remind), ...(runsSite(env, user) && { runsSite: true }), jars: results.map((j) => {
+        const owner = Boolean(j.owner);
+        return { id: j.id, data: j.data, owner, ...(owner && { people: j.people, waiting: j.waiting }) };
+      }) } };
+    }
+    if (!user) throw new HttpError(401, 'You are signed out. Sign in and try again.');
+    if (path === '/api/me' && req.method === 'PATCH') {
+      const { remind } = await readJson(req);
+      if (typeof remind !== 'boolean') throw new HttpError(400, 'Choose whether you want the reminder.');
+      await env.DB.prepare('UPDATE users SET remind = ? WHERE id = ?').bind(remind ? 1 : 0, user.id).run();
+      return { status: 204 };
+    }
+    if (path === '/api/me' && req.method === 'DELETE') {
+      await env.DB.batch([
+        env.DB.prepare('UPDATE capsules SET user_id = NULL WHERE user_id = ?').bind(user.id),
+        env.DB.prepare('UPDATE entries SET user_id = NULL WHERE user_id = ?').bind(user.id),
+        env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+        env.DB.prepare('DELETE FROM login_tokens WHERE email = ?').bind(user.email),
+        env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
+      ]);
+      return { status: 204, cookie: signedOut };
+    }
+    if (path === '/api/me/signout' && req.method === 'POST') {
+      // Ends every session, so a lost phone is signed out too.
+      await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
+      return { status: 204, cookie: signedOut };
+    }
+    if (path === '/api/me/claim' && req.method === 'POST') {
+      const { jars } = await readJson(req);
+      if (!Array.isArray(jars) || jars.length > 20) throw new HttpError(400, 'Too many jars at once.');
+      let saved = 0;
+      for (const j of jars as (Json | null)[]) {
+        if (typeof j?.id !== 'string') continue;
+        if (typeof j.ownerToken === 'string') {
+          saved += (await env.DB.prepare('UPDATE capsules SET user_id = ? WHERE id = ? AND owner_hash = ? AND user_id IS NULL').bind(user.id, j.id, await sha256(j.ownerToken)).run()).meta.changes;
+        }
+        if (typeof j.entryId === 'string' && typeof j.entryToken === 'string') {
+          saved += (await env.DB.prepare('UPDATE entries SET user_id = ? WHERE id = ? AND capsule_id = ? AND token_hash = ? AND user_id IS NULL').bind(user.id, j.entryId, j.id, await sha256(j.entryToken)).run()).meta.changes;
+        }
+      }
+      return { data: { saved } };
+    }
+    throw new HttpError(405, 'Not supported.');
+  }
+
+  async function createCapsule(req: Request, env: Env, user: User | null): Promise<Result> {
+    const body = await readJson(req);
+    const data = sealed(body.data, LIMITS.data), openAt = body.openAt;
+    const now = clock(), closing = Date.parse(env.LOCK_AT), local = env.SITE_URL.startsWith('http://localhost:');
+    if (now >= closing) throw new HttpError(403, 'It is too late to make a jar for 2027.');
+    // Noon UTC only, so jars share a few unlock values. Local tests may open sooner.
+    if (typeof openAt !== 'number' || !Number.isSafeInteger(openAt) || openAt > LAST_OPENING || (!local && (openAt < now + DAY || openAt % DAY !== DAY / 2))) {
+      throw new HttpError(400, 'Pick an opening date between two days from now and December 31, 2028.');
+    }
+    const lockAt = Math.min(closing, openAt);
+    const id = secret(12), ownerToken = secret(24);
+    await env.DB.prepare('INSERT INTO capsules (id, data, owner_hash, user_id, lock_at, open_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, data, await sha256(ownerToken), user?.id ?? null, lockAt, openAt, now).run();
+    return { status: 201, data: { id, ownerToken } };
+  }
+
+  async function addEntry(req: Request, env: Env, c: Capsule, v: Viewer): Promise<Result> {
+    const body = await readJson(req);
+    const name = sealed(body.name, LIMITS.name), answers = sealed(body.answers, LIMITS.answers);
+    // The browser picks the id and token, so sending the same entry again after a lost connection is safe.
+    const { id, token } = body;
+    if (typeof id !== 'string' || !/^[\w-]{12}$/.test(id) || typeof token !== 'string' || !/^[\w-]{43}$/.test(token)) throw new HttpError(400, 'Reload the page and try again.');
+    const tokenHash = await sha256(token), now = clock(), approved = owns(v, c) ? 1 : 0;
+    // Checks the closing time and size in the same statement that writes. Requests have their own
+    // limit, so strangers cannot use up the places of people who were let in.
+    const { meta } = await env.DB.prepare(`INSERT INTO entries (id, capsule_id, name, answers, token_hash, user_id, approved, created_at)
+      SELECT ?1, c.id, ?3, ?4, ?5, ?6, ?7, ?8 FROM capsules c
+      WHERE c.id = ?2 AND c.lock_at > ?8 AND (SELECT count(*) FROM entries WHERE capsule_id = c.id AND approved = ?7) < ?9
+      ON CONFLICT DO NOTHING`)
+      .bind(id, c.id, name, answers, tokenHash, v.user?.id ?? null, approved, now, approved ? LIMITS.people : LIMITS.waiting).run();
+    if (!meta.changes) {
+      const same = await env.DB.prepare('SELECT approved FROM entries WHERE id = ? AND capsule_id = ? AND token_hash = ?').bind(id, c.id, tokenHash).first<{ approved: number }>();
+      if (same) return { status: 201, data: { approved: Boolean(same.approved) } };
+      const latest = await findCapsule(env, c.id);
+      throw new HttpError(403, now >= latest.lock_at ? 'This jar is already closed, so no one can add to it.' : approved ? `This jar is full. It holds ${LIMITS.people} people.` : 'Too many people are waiting to join. Ask the person who made this jar to go through the list.');
+    }
+    return { status: 201, data: { approved: Boolean(approved) } };
+  }
+
+  async function api(req: Request, env: Env, url: URL): Promise<Result> {
+    const path = url.pathname, write = req.method !== 'GET';
+    if (write) {
+      const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
+      const limiter = path.startsWith('/api/auth/') ? env.AUTH_LIMIT : path === '/api/seen' ? env.STATS_LIMIT : env.WRITE_LIMIT;
+      if (!(await limiter.limit({ key: ip })).success) throw new HttpError(429, 'Too many changes at once. Wait a minute and try again.');
+    }
+    // Mail apps send one-click unsubscribes without an Origin; the token is the permission.
+    if (path === '/api/unsubscribe' && req.method === 'POST') {
+      await env.DB.prepare('UPDATE users SET remind = 0 WHERE unsubscribe = ?').bind(url.searchParams.get('t') ?? '').run();
+      return { status: 204 };
+    }
+    if (write && req.headers.get('origin') !== env.SITE_URL) throw new HttpError(403, 'This request came from another site.');
+    if (path === '/api/seen' && req.method === 'POST') {
+      const { kind, step, source } = await readJson(req);
+      const device = /Mobi|Android/i.test(req.headers.get('user-agent') ?? '') ? DEVICES[0] : DEVICES[1];
+      if (!['step', 'exit', 'error'].includes(kind as string) || !STEPS.includes(step as string) || !SOURCES.includes(source as string)) throw new HttpError(400, 'Unknown step.');
+      await env.DB.prepare(`INSERT INTO stats (day, kind, step, source, device, n) VALUES (?, ?, ?, ?, ?, 1)
+        ON CONFLICT DO UPDATE SET n = n + 1`).bind(new Date(clock()).toISOString().slice(0, 10), kind, step, source, device).run();
+      return { status: 204 };
+    }
+    if (path === '/api/auth/request' && req.method === 'POST') return requestLogin(req, env);
+    if (path === '/api/auth/verify' && req.method === 'POST') return verifyLogin(req, env);
+
+    const user = await currentUser(req, env);
+    if (path === '/api/me' || path.startsWith('/api/me/')) return account(req, env, path, user);
+    if (path.startsWith('/api/owner/')) return ownerOnly(req, env, url, user);
+    if (path === '/api/capsules' && req.method === 'POST') return createCapsule(req, env, user);
+
+    const [, id, action, entryId, change] = path.match(/^\/api\/capsules\/([\w-]+)(?:\/(entries|lock)(?:\/([\w-]+)(?:\/(approve|release))?)?)?$/) ?? [];
+    if (!id) throw new HttpError(404, 'Not found.');
+    const c = await findCapsule(env, id);
+    const v: Viewer = { user, hashes: await heldHashes(req) };
+    if (!action && req.method === 'GET') return { data: await view(env, c, v) };
+    if (action === 'entries' && !entryId && req.method === 'POST') return addEntry(req, env, c, v);
+
+    const owner = owns(v, c);
+    if (!action && req.method === 'DELETE') {
+      if (!owner) throw new HttpError(403, 'Only the person who made this jar can delete it.');
+      await env.DB.batch([env.DB.prepare('DELETE FROM entries WHERE capsule_id = ?').bind(id), env.DB.prepare('DELETE FROM capsules WHERE id = ?').bind(id)]);
+      return { status: 204 };
+    }
+    if (action === 'lock' && !entryId && req.method === 'POST') {
+      if (!owner) throw new HttpError(403, 'Only the person who made this jar can close it.');
+      await env.DB.prepare('UPDATE capsules SET lock_at = min(lock_at, ?) WHERE id = ?').bind(clock(), id).run();
+      return { data: await view(env, await findCapsule(env, id), v) };
+    }
+    if (action === 'entries' && entryId) {
+      const e = await env.DB.prepare('SELECT * FROM entries WHERE id = ? AND capsule_id = ?').bind(entryId, id).first<Entry>();
+      if (change === 'approve' && req.method === 'POST') {
+        if (!owner) throw new HttpError(403, 'Only the person who made this jar can let people in.');
+        if (!e) throw new HttpError(404, 'That request is already gone.');
+        const { meta } = await env.DB.prepare(`UPDATE entries SET approved = 1 WHERE id = ?1
+          AND (approved = 1 OR (SELECT count(*) FROM entries WHERE capsule_id = ?2 AND approved = 1) < ?3)`).bind(entryId, id, LIMITS.people).run();
+        if (!meta.changes) throw new HttpError(403, `This jar is full. It holds ${LIMITS.people} people.`);
+        return { status: 204 };
+      }
+      if (change === 'release' && req.method === 'POST') {
+        // Only if the time lock service fails: authors share their own answers again, after opening.
+        if (!e || !wrote(v, e)) throw new HttpError(403, 'You can only share your own predictions.');
+        const answers = sealed((await readJson(req)).answers, LIMITS.answers);
+        if (clock() < c.open_at) throw new HttpError(403, 'This jar is not open yet.');
+        await env.DB.prepare('UPDATE entries SET released = ? WHERE id = ? AND released IS NULL').bind(answers, entryId).run();
+        return { status: 204 };
+      }
+      if (!change && req.method === 'DELETE') {
+        if (!owner && !(e && wrote(v, e))) throw new HttpError(403, 'You can only delete your own predictions.');
+        await env.DB.prepare('DELETE FROM entries WHERE id = ? AND capsule_id = ?').bind(entryId, id).run();
+        return { status: 204 };
+      }
+    }
+    throw new HttpError(405, 'Not supported.');
+  }
+
+  // Jar pages carry nothing about the jar, because the server cannot read it.
+  async function capsulePage(env: Env, url: URL) {
+    const page = await env.ASSETS.fetch(new Request(new URL('/', url)));
+    return new Response(page.body, { headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Robots-Tag': 'noindex' } });
+  }
+
+  async function openingMails(env: Env) {
+    const now = clock();
+    // Jars that opened in the last two weeks, that this person made or was let into, and was not told about.
+    const due = `c.open_at <= ?1 AND c.open_at > ?1 - ${14 * DAY}
+      AND (c.user_id = u.id OR EXISTS (SELECT 1 FROM entries e WHERE e.capsule_id = c.id AND e.user_id = u.id AND e.approved = 1))
+      AND NOT EXISTS (SELECT 1 FROM reminders r WHERE r.user_id = u.id AND r.capsule_id = c.id)`;
+    const { results } = await env.DB.prepare(`SELECT u.id, u.email, u.unsubscribe FROM users u
+      WHERE u.remind = 1 AND EXISTS (SELECT 1 FROM capsules c WHERE ${due}) LIMIT 10`).bind(now).all<{ id: string; email: string; unsubscribe: string }>();
+    for (const u of results) {
+      // Marked before sending, so two overlapping runs never email the same person.
+      const { results: jars } = await env.DB.prepare(`INSERT OR IGNORE INTO reminders (user_id, capsule_id)
+        SELECT u.id, c.id FROM users u, capsules c WHERE u.id = ?2 AND ${due} RETURNING capsule_id`).bind(now, u.id).all<{ capsule_id: string }>();
+      if (!jars.length) continue;
+      try {
+        await send(env, u.email, openMail(`${env.SITE_URL}/account`, `${env.SITE_URL}/unsubscribe#${u.unsubscribe}`), `open-${u.id}-${jars[0].capsule_id}`, {
+          'List-Unsubscribe': `<${env.SITE_URL}/api/unsubscribe?t=${u.unsubscribe}>`,
+          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+        });
+      } catch (err) {
+        logError('opening_mail_failed', err);
+        // Quota, outage or timeout: try again next run. A rejected address is not retried.
+        if (!(err instanceof MailError) || err.retry) {
+          await env.DB.batch(jars.map((j) => env.DB.prepare('DELETE FROM reminders WHERE user_id = ? AND capsule_id = ?').bind(u.id, j.capsule_id)));
+          break;
+        }
+      }
+    }
+  }
+
+  return {
+    async fetch(req: Request, env: Env): Promise<Response> {
+      const url = new URL(req.url);
+      const json = ({ status = 200, data, cookie }: Result) => new Response(status === 204 ? null : JSON.stringify(data), {
+        status, headers: { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...(cookie && { 'Set-Cookie': cookie }) },
+      });
+      try {
+        return url.pathname.startsWith('/api/') ? json(await api(req, env, url)) : await capsulePage(env, url);
+      } catch (err) {
+        if (err instanceof HttpError) return json({ status: err.status, data: { error: err.message } });
+        // The route without its id, so logs never say which jar.
+        logError(`request_failed ${req.method} ${url.pathname.replace(/^(\/(?:api\/capsules|c)\/)[^/]+(\/entries\/[^/]+)?/, '$1…')}`, err);
+        return json({ status: 500, data: { error: 'Something broke on our side. Try again in a minute.' } });
+      }
+    },
+    async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+      const now = clock();
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM login_tokens WHERE created_at < ?').bind(now - DAY),
+        env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
+        // The storage times promised on the privacy page.
+        env.DB.prepare('DELETE FROM entries WHERE capsule_id IN (SELECT id FROM capsules WHERE open_at < ?1) OR (approved = 0 AND capsule_id IN (SELECT id FROM capsules WHERE open_at < ?2))').bind(now - 365 * DAY, now - 30 * DAY),
+        env.DB.prepare('DELETE FROM capsules WHERE open_at < ?').bind(now - 365 * DAY),
+        env.DB.prepare(`DELETE FROM users WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE user_id = users.id)
+          AND NOT EXISTS (SELECT 1 FROM capsules WHERE user_id = users.id) AND NOT EXISTS (SELECT 1 FROM entries WHERE user_id = users.id)`).bind(now - 365 * DAY),
+        env.DB.prepare('DELETE FROM stats WHERE day < ?').bind(new Date(now - 730 * DAY).toISOString().slice(0, 10)),
+      ]);
+      // Keep unlock values as soon as jars open, so they stay readable even if drand is gone later.
+      const { results } = await env.DB.prepare('SELECT DISTINCT open_at FROM capsules WHERE open_at <= ? AND open_at > ?').bind(now, now - 14 * DAY).all<{ open_at: number }>();
+      for (const c of results.slice(0, 5)) await beacon(env, c.open_at);
+      await openingMails(env);
+    },
+  };
+}
+
+export default createWorker();
