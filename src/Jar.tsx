@@ -3,6 +3,8 @@ import gsap from 'gsap';
 import Matter from 'matter-js';
 import { calm, paperColor } from './api.ts';
 import { FLOOR, H, keepIn, LEFT, makeSlip, MOUTH, RIGHT, STEP, W, walls } from './physics.ts';
+import { Hand, moveHand, Thumb, type Reach } from './Hand.tsx';
+import { MIDDLE, push, shakeOnce, still, type Motion } from './shake.ts';
 
 // Real slips of paper in a real jar: DOM elements moved by Matter.js.
 // The idea of driving page elements with physics comes from Fancy Components' Gravity (MIT, danielpetho/fancy).
@@ -15,6 +17,11 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const lid = useRef<SVGSVGElement>(null);
+  const held = useRef<HTMLDivElement>(null);
+  const thumb = useRef<SVGSVGElement>(null);
+  const hand = useRef<SVGSVGElement>(null);
+  const shadow = useRef<HTMLDivElement>(null);
+  const shaking = useRef<{ motion: Motion; reach: Reach; heading: number; timeline: gsap.core.Timeline | null; trail: Motion[] }>({ motion: still(), reach: { side: 1, y: 0, tilt: 0, arm: 0 }, heading: Math.random() * 3, timeline: null, trail: [] });
   const sim = useRef<{ engine: Matter.Engine; bodies: Map<string, Matter.Body>; walls: Matter.Body[]; shut: boolean; wake: () => void; closeLid: (() => void) | null } | null>(null);
   const grab = useRef<Matter.Constraint | null>(null);
   const press = useRef({ id: 0, x: 0, y: 0, moved: false });
@@ -38,7 +45,28 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
       const el = stage.current?.querySelector<HTMLElement>(`[data-slip="${id}"]`);
       if (el) { el.style.transform = `translate(${body.position.x}px, ${body.position.y}px) translate(-50%, -50%) rotate(${body.angle}rad)`; el.style.opacity = body.position.y > -30 ? '1' : '0'; }
     });
-    const step = () => { Engine.update(engine, STEP); bodies.forEach(keepIn); };
+    const placeJar = () => {
+      const { motion: m, reach, timeline } = shaking.current;
+      held.current!.style.transform = `translate(${m.x}px, ${m.y}px) rotate(${m.turn}rad)`;
+      shadow.current!.style.transform = `translateX(${m.x}px) scale(${1 + m.y / 140})`;
+      moveHand([thumb.current, hand.current], m, reach, Boolean(timeline));
+    };
+    const step = () => {
+      const s = shaking.current, { timeline, trail, motion } = s;
+      if (timeline) {
+        timeline.time(timeline.time() + STEP / 1000);
+        trail.push({ ...motion });
+        if (trail.length > 3) trail.shift();
+        // The notes sleep until the hand has the jar.
+        if (trail.length === 3 && timeline.time() > timeline.labels.held && timeline.time() < timeline.labels.down + 0.05) {
+          bodies.forEach((b) => Sleeping.set(b, false));
+          push(engine, bodies.values(), trail);
+        }
+        if (timeline.progress() === 1) { s.timeline = null; s.trail = []; }
+      }
+      Engine.update(engine, STEP);
+      bodies.forEach(keepIn);
+    };
     // The lid waits until every slip is inside, however slowly the device draws.
     let waiting = 0;
     const tryLid = () => {
@@ -52,15 +80,17 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
     const loop = (t: number) => {
       debt = Math.min(debt + (last ? t - last : STEP), 100);
       last = t;
+      const moved = Boolean(shaking.current.timeline);
       for (; debt >= STEP; debt -= STEP) step();
       place();
+      if (moved) placeJar();
       tryLid();
       // Stops completely once everything has settled, so an idle page uses no battery.
-      const busy = grab.current || (sim.current?.closeLid && bodies.size) || [...bodies.values()].some((b) => !b.isSleeping);
+      const busy = grab.current || shaking.current.timeline || (sim.current?.closeLid && bodies.size) || [...bodies.values()].some((b) => !b.isSleeping);
       frame = busy && visible ? requestAnimationFrame(loop) : 0;
     };
     const wake = () => {
-      if (calm() && !grab.current) { for (let i = 0; i < 500; i++) step(); place(); waiting = 400; tryLid(); return; }
+      if (calm() && !grab.current) { for (let i = 0; i < 500; i++) step(); place(); placeJar(); waiting = 400; tryLid(); return; }
       if (!frame && visible) { last = 0; frame = requestAnimationFrame(loop); }
     };
     const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (visible) wake(); });
@@ -126,11 +156,24 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
   }, [key, ready]);
 
   const point = (e: PointerEvent) => {
-    const box = stage.current!.getBoundingClientRect(), scale = box.width / W;
+    const box = root.current!.getBoundingClientRect(), scale = box.width / W;
     return { x: Math.min(RIGHT - 8, Math.max(LEFT + 8, (e.clientX - box.left) / scale)), y: Math.min(FLOOR - 8, Math.max(MOUTH + 12, (e.clientY - box.top) / scale)) };
   };
   const pick = (e: PointerEvent<HTMLElement>, id: string) => {
     const s = sim.current, body = s?.bodies.get(id);
+    const { timeline } = shaking.current;
+    // While the hand has the jar, the notes can't be dragged, only tapped. They move on under the finger, so this doesn't wait for a click.
+    if (timeline && timeline.time() < timeline.labels.down) {
+      if (e.button) return;
+      const { pointerId, clientX, clientY } = e, done = new AbortController();
+      press.current.moved = true;
+      for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, (up) => {
+        if (up.pointerId !== pointerId) return;
+        done.abort();
+        if (type === 'pointerup' && Math.hypot(up.clientX - clientX, up.clientY - clientY) < 6) onOpen?.(id);
+      }, { signal: done.signal });
+      return;
+    }
     if (!s || !body || e.button) return;
     // A second finger takes over, so the first note falls instead of hanging in the air.
     drop();
@@ -149,12 +192,28 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
   };
   const drop = (e?: PointerEvent) => { if (e && e.pointerId !== press.current.id) return; if (grab.current && sim.current) Composite.remove(sim.current.engine.world, grab.current); grab.current = null; };
   const shake = () => {
-    const s = sim.current!;
-    s.bodies.forEach((b) => {
-      Sleeping.set(b, false);
-      Body.setVelocity(b, { x: (Math.random() - 0.5) * 16, y: -7 - Math.random() * 7 });
-      Body.setAngularVelocity(b, (Math.random() - 0.5) * 0.3);
-    });
+    const s = sim.current!, now = shaking.current;
+    drop();
+    if (calm()) {
+      s.bodies.forEach((b) => {
+        Sleeping.set(b, false);
+        Body.setVelocity(b, { x: (Math.random() - 0.5) * 16, y: -7 - Math.random() * 7 });
+        Body.setAngularVelocity(b, (Math.random() - 0.5) * 0.3);
+      });
+      s.wake();
+      return;
+    }
+    if (!now.timeline) {
+      // It comes from the nearer edge of the screen, or from either one if the jar is in the middle.
+      const box = root.current!.getBoundingClientRect(), fit = box.width / W;
+      const left = box.left / fit + LEFT, right = (document.documentElement.clientWidth - box.right) / fit + W - RIGHT;
+      const side = (Math.abs(left - right) < 60 ? Math.random() < 0.5 : right < left) ? 1 : -1, gap = Math.max(0, side === 1 ? right : left);
+      const steep = Math.min(24, Math.atan(150 / (gap + 60)) * 180 / Math.PI);
+      now.reach = { side, y: MIDDLE.y - 20 + Math.random() * 45, tilt: -steep / 2 + Math.random() * steep * 1.5, arm: gap + 120 };
+      now.motion = { ...still(), out: gap + 150 };
+    }
+    const { timeline, heading } = shakeOnce(now.motion, now.reach.arm + 30, now.heading);
+    Object.assign(now, { timeline, heading });
     s.wake();
   };
 
@@ -162,8 +221,10 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
   return (
     <div className="jar" ref={root}>
       <div className={`jar-stage ${size}`} ref={stage}>
+        <div className="jar-shadow" ref={shadow} />
+        <div className="jar-held" ref={held}>
+        <Thumb ref={thumb} />
         <svg className="jar-glass" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
-          <ellipse cx="160" cy="385" rx="142" ry="11" fill="#12266b" opacity=".38" />
           <path d="M62 44h196v24c0 12 40 20 40 58v214c0 26-20 44-46 44H68c-26 0-46-18-46-44V126c0-38 40-46 40-58z" fill="#7f9ef2" fillOpacity=".42" stroke="#c9d7ff" strokeWidth="3" />
           <path d="M34 336c0 24 14 38 36 38h180c22 0 36-14 36-38" fill="none" stroke="#fff" strokeOpacity=".35" strokeWidth="3" />
         </svg>
@@ -191,6 +252,8 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
           <path d="M28 54c50 8 134 8 184 0" fill="none" stroke="#ffd84a" strokeWidth="5" strokeLinecap="round" />
           <path d="M120 60c-20-20-34-8-24 0 6 5 16 3 24 0 20-20 34-8 24 0-6 5-16 3-24 0l-12 24m12-24 14 22" fill="none" stroke="#ffd84a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
+        <Hand ref={hand} />
+        </div>
       </div>
       {slips.length > 0 && <button type="button" className="quiet jar-shake" onClick={shake}>Shake the jar</button>}
     </div>
