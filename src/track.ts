@@ -1,4 +1,5 @@
 import { SOURCES } from './steps.ts';
+import { OLD_SITE } from './year.ts';
 
 // Counts steps, never people: no cookie, no visitor id, and nothing about which jar it was.
 const done = new Set<string>();
@@ -11,9 +12,8 @@ export function setCounting(on: boolean) { try { if (on) localStorage.removeItem
 function source() {
   if (!document.referrer) return 'direct';
   const host = new URL(document.referrer).hostname;
-  // Last year's address sends people here, and that is still this site.
-  const site = (name: string) => name.replace(/^\d{4}\./, '');
-  if (site(host) === site(location.hostname)) return 'direct';
+  // The old address sends people here, and that is still this site.
+  if (host === location.hostname || host === new URL(OLD_SITE).hostname) return 'direct';
   return SOURCES.find((s) => host.includes(s)) ?? 'other';
 }
 function send(kind: string, step: string) {

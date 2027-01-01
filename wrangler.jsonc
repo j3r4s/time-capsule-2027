@@ -5,18 +5,10 @@
   "compatibility_date": "2026-12-30",
   "workers_dev": false,
   "preview_urls": false,
-  // One address per year, ready in advance. src/year.ts decides which one is current.
+  // The second one is the old address. It sends people to the first.
   "routes": [
-    { "pattern": "2027.srnk1.eu", "custom_domain": true },
-    { "pattern": "2028.srnk1.eu", "custom_domain": true },
-    { "pattern": "2029.srnk1.eu", "custom_domain": true },
-    { "pattern": "2030.srnk1.eu", "custom_domain": true },
-    { "pattern": "2031.srnk1.eu", "custom_domain": true },
-    { "pattern": "2032.srnk1.eu", "custom_domain": true },
-    { "pattern": "2033.srnk1.eu", "custom_domain": true },
-    { "pattern": "2034.srnk1.eu", "custom_domain": true },
-    { "pattern": "2035.srnk1.eu", "custom_domain": true },
-    { "pattern": "2036.srnk1.eu", "custom_domain": true }
+    { "pattern": "jar.srnk1.eu", "custom_domain": true },
+    { "pattern": "2027.srnk1.eu", "custom_domain": true }
   ],
   "assets": {
     "directory": "dist",
@@ -25,7 +17,7 @@
   },
   // The Resend key is a secret: npx wrangler secret put RESEND_API_KEY
   "vars": {
-    "SITE_URL": "https://YEAR.srnk1.eu",
+    "SITE_URL": "https://jar.srnk1.eu",
     // The name before the @ follows the year. The domain stays, because mail from a brand new one tends to land in spam.
     "MAIL_FROM": "The YEAR jar <jarYEAR@mail.srnk1.eu>"
   },

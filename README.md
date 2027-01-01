@@ -25,13 +25,15 @@ Open http://localhost:8787. Emails are not sent locally; their text, including s
 5. `npm run deploy`
 6. `npx wrangler secret put RESEND_API_KEY`
 
-To use another domain, change `routes`, `SITE_URL` and `MAIL_FROM` in `wrangler.jsonc`, and the share image address in `index.html`. `YEAR` in these places is filled in by the server.
+To use another domain, change `routes`, `SITE_URL` and `MAIL_FROM` in `wrangler.jsonc`, the addresses in `src/year.ts`, and the share image address in `index.html`. `YEAR` in these places is filled in by the server.
 
 ## When the year changes
 
-Nobody has to do anything. Each year has its own address, like `2027.srnk1.eu`. On December 31 at 12:00 UTC, when that year's jars open, the start page moves on to the next year's address. Titles, dates, the link preview and the emails follow (`src/year.ts`).
+Nobody has to do anything. On December 31 at 12:00 UTC, when that year's jars open, the titles, dates, link preview and emails move on to the next year (`src/year.ts`). The address stays the same. Preview pictures are ready up to 2036. For more, raise `LAST` in `src/year.ts` and run `node scripts/share.mjs`.
 
-Earlier addresses keep working for the jars made there, because browsers store the keys per address. Addresses and preview pictures are ready up to 2036. For more years, raise `LAST` in `src/year.ts`, add the routes to `wrangler.jsonc` and run `node scripts/share.mjs`.
+## The old address
+
+The site started at `2027.srnk1.eu`. Links to it lead to the same jar at `jar.srnk1.eu`. Browsers keep keys per address, so jar and account links open at the old address for a moment and bring that browser's keys along (`src/move.ts`). The keys travel after the `#`, so the server never sees them.
 
 Resend's free plan sends 100 emails a day. Opening-day emails that hit the limit are retried until they go out.
 

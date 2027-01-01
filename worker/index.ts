@@ -1,7 +1,7 @@
 import { openMail, signInMail, type Mail } from './emails.ts';
 import { DRAND, MIRRORS, roundFor } from '../src/drand.ts';
 import { DEVICES, SOURCES, STEPS } from '../src/steps.ts';
-import { closing, fill, FIRST, opening, yearAt } from '../src/year.ts';
+import { closing, fill, MOVED, OLD_SITE, opening, yearAt } from '../src/year.ts';
 
 const MIN = 60_000, DAY = 86_400_000;
 // The server only sees ciphertext, so it can limit size but not content. Browsers check the content.
@@ -82,12 +82,8 @@ async function readJson(req: Request, max = LIMITS.body): Promise<Json> {
   throw new HttpError(400, 'That request was not valid JSON.');
 }
 
-// The year a request is about, or null if its address is not one of ours or that year has not started yet.
-function yearOf(env: Env, url: URL, now: number) {
-  const current = yearAt(now);
-  for (let year = current; year >= FIRST; year--) if (url.host === new URL(fill(env.SITE_URL, year)).host) return year;
-  return null;
-}
+// Which of our addresses a request came to. The old one still answers pages that were open when the site moved.
+const siteAt = (env: Env, url: URL) => [env.SITE_URL, OLD_SITE].find((site) => new URL(site).host === url.host);
 
 function logError(event: string, err: unknown) {
   console.error(JSON.stringify({ event, message: err instanceof Error ? err.message : String(err) }));
@@ -155,7 +151,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     };
   }
 
-  async function requestLogin(req: Request, env: Env, year: number): Promise<Result> {
+  async function requestLogin(req: Request, env: Env, site: string): Promise<Result> {
     const email = emailAddress((await readJson(req)).email);
     const now = clock();
     const token = secret(32), hash = await sha256(token);
@@ -167,7 +163,8 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       .bind(hash, email, now, now + LOGIN_TTL, now - LOGIN_TTL, LOGINS_PER_EMAIL, now - DAY, LOGINS_PER_DAY).run();
     if (!meta.changes) throw new HttpError(429, 'Too many sign-in emails were sent. Use the latest one, or try again later.');
     try {
-      await send(env, year, email, signInMail(`${fill(env.SITE_URL, year)}/signin#${token}`, year), `login-${hash}`);
+      const year = yearAt(now);
+      await send(env, year, email, signInMail(`${site}/signin#${token}`, year), `login-${hash}`);
     } catch (err) {
       logError('sign_in_mail_failed', err);
       await env.DB.prepare('UPDATE login_tokens SET expires_at = 0 WHERE hash = ?').bind(hash).run();
@@ -236,7 +233,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       const mine = (await env.DB.prepare('SELECT id, capsule_id FROM entries WHERE user_id = ?').bind(user.id).all<{ id: string; capsule_id: string }>()).results;
       return { data: { email: user.email, remind: Boolean(user.remind), ...(runsSite(env, user) && { runsSite: true }), jars: results.map((j) => {
         const owner = Boolean(j.owner);
-        return { id: j.id, data: j.data, year: yearAt(j.created_at), owner, entries: mine.filter((e) => e.capsule_id === j.id).map((e) => e.id), ...(owner && { people: j.people, waiting: j.waiting }) };
+        return { id: j.id, data: j.data, old: j.created_at < MOVED, owner, entries: mine.filter((e) => e.capsule_id === j.id).map((e) => e.id), ...(owner && { people: j.people, waiting: j.waiting }) };
       }) } };
     }
     if (!user) throw new HttpError(401, 'You are signed out. Sign in and try again.');
@@ -295,12 +292,10 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     throw new HttpError(405, 'Not supported.');
   }
 
-  async function createCapsule(req: Request, env: Env, user: User | null, site: number): Promise<Result> {
+  async function createCapsule(req: Request, env: Env, user: User | null): Promise<Result> {
     const body = await readJson(req);
     const data = sealed(body.data, LIMITS.data), openAt = body.openAt;
     const now = clock(), year = yearAt(now), closes = closing(year), local = env.SITE_URL.startsWith('http://localhost:');
-    // A page left open since last year would keep the key at last year's address.
-    if (site !== year) throw new HttpError(403, `The new year has started. Reload this page to make a jar for ${year}.`);
     if (now >= closes) throw new HttpError(403, `It is too late to make a jar for ${year}.`);
     // Noon UTC only, so jars share a few unlock values. Local tests may open sooner.
     if (typeof openAt !== 'number' || !Number.isSafeInteger(openAt) || openAt > opening(year + 1) || (!local && (openAt < now + DAY || openAt % DAY !== DAY / 2))) {
@@ -353,8 +348,8 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       await env.DB.prepare('UPDATE users SET remind = 0 WHERE unsubscribe = ?').bind(url.searchParams.get('t') ?? '').run();
       return { status: 204 };
     }
-    const year = yearOf(env, url, clock());
-    if (write && (!year || req.headers.get('origin') !== fill(env.SITE_URL, year))) throw new HttpError(403, 'This request came from another site.');
+    const site = siteAt(env, url);
+    if (write && (!site || req.headers.get('origin') !== site)) throw new HttpError(403, 'This request came from another site.');
     if (path === '/api/seen' && req.method === 'POST') {
       const { kind, step, source } = await readJson(req);
       const device = /Mobi|Android/i.test(req.headers.get('user-agent') ?? '') ? DEVICES[0] : DEVICES[1];
@@ -363,13 +358,13 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         ON CONFLICT DO UPDATE SET n = n + 1`).bind(new Date(clock()).toISOString().slice(0, 10), kind, step, source, device).run();
       return { status: 204 };
     }
-    if (path === '/api/auth/request' && req.method === 'POST') return requestLogin(req, env, year!);
+    if (path === '/api/auth/request' && req.method === 'POST') return requestLogin(req, env, site!);
     if (path === '/api/auth/verify' && req.method === 'POST') return verifyLogin(req, env);
 
     const user = await currentUser(req, env);
     if (path === '/api/me' || path.startsWith('/api/me/')) return account(req, env, path, user);
     if (path.startsWith('/api/owner/')) return ownerOnly(req, env, url, user);
-    if (path === '/api/capsules' && req.method === 'POST') return createCapsule(req, env, user, year!);
+    if (path === '/api/capsules' && req.method === 'POST') return createCapsule(req, env, user);
 
     const [, id, action, entryId, change] = path.match(/^\/api\/capsules\/([\w-]+)(?:\/(entries|lock)(?:\/([\w-]+)(?:\/(approve|release))?)?)?$/) ?? [];
     if (!id) throw new HttpError(404, 'Not found.');
@@ -418,15 +413,16 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
 
   // Every page is the same file with the year filled in. Jar pages carry nothing about the jar, because the server cannot read it.
   async function page(env: Env, url: URL) {
-    const now = clock(), year = yearOf(env, url, now), current = yearAt(now);
-    // Earlier years keep their address, because browsers store the keys to jars per address. Only the start moves on.
-    // The pages' referrer rule is left out here, because it would hide where a visitor came from.
-    if (!year || (year < current && /^\/(new\/?)?$/.test(url.pathname))) {
-      return new Response(null, { status: 302, headers: { 'Strict-Transport-Security': HEADERS['Strict-Transport-Security'], Location: fill(env.SITE_URL, current) + url.pathname + url.search, 'Cache-Control': 'no-store' } });
+    const site = siteAt(env, url), old = site === OLD_SITE && /^\/(c|account|signin)(\/|$)/.test(url.pathname);
+    // Browsers may still have keys at the old address, so these pages open there for a moment and bring them along (src/move.ts).
+    // The pages' referrer rule is left out of the redirect, because it would hide where a visitor came from.
+    if (site !== env.SITE_URL && !old) {
+      return new Response(null, { status: 302, headers: { 'Strict-Transport-Security': HEADERS['Strict-Transport-Security'], Location: env.SITE_URL + url.pathname + url.search, 'Cache-Control': 'no-store' } });
     }
     const file = await env.ASSETS.fetch(new Request(new URL('/', url)));
-    return new Response(fill(await file.text(), year), {
-      headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ...(url.pathname.startsWith('/c/') && { 'X-Robots-Tag': 'noindex' }) },
+    return new Response(fill(await file.text(), yearAt(clock())), {
+      // The new address only takes keys from a page that says it is the old one.
+      headers: { ...HEADERS, ...(old && { 'Referrer-Policy': 'origin' }), 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ...(url.pathname.startsWith('/c/') && { 'X-Robots-Tag': 'noindex' }) },
     });
   }
 
@@ -443,9 +439,8 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       const { results: jars } = await env.DB.prepare(`INSERT OR IGNORE INTO reminders (user_id, capsule_id)
         SELECT u.id, c.id FROM users u, capsules c WHERE u.id = ?2 AND ${due} RETURNING capsule_id`).bind(now, u.id).all<{ capsule_id: string }>();
       if (!jars.length) continue;
-      // Links to the address the jar was made at, where this person's browser may have its key.
       const made = await env.DB.prepare('SELECT created_at FROM capsules WHERE id = ?').bind(jars[0].capsule_id).first<number>('created_at');
-      const year = yearAt(made ?? now), site = fill(env.SITE_URL, year);
+      const year = yearAt(made ?? now), site = env.SITE_URL;
       try {
         await send(env, year, u.email, openMail(`${site}/account`, `${site}/unsubscribe#${u.unsubscribe}`, year), `open-${u.id}-${jars[0].capsule_id}`, {
           'List-Unsubscribe': `<${site}/api/unsubscribe?t=${u.unsubscribe}>`,

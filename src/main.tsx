@@ -3,11 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import gsap from 'gsap';
 import Lenis from 'lenis';
-import { api, calm, COLORS, claimSaved, day, fetchJar, paperColor, jarLink, NoKey, OPENING_DAY, personalLink, readJar, saved, sealEntry, sealJar, siteOf, tokens, YEAR, type Account, type Capsule, type Entry } from './api.ts';
+import { api, calm, COLORS, claimSaved, day, fetchJar, paperColor, jarLink, NoKey, OPENING_DAY, personalLink, readJar, saved, sealEntry, sealJar, tokens, YEAR, type Account, type Capsule, type Entry } from './api.ts';
 import { forgetVault, PASSWORD_MIN, setVaultPassword, syncVault, unlockVault, type Vault } from './vault.ts';
 import { failed, go, seen, watchExits } from './track.ts';
 import { newKey } from './crypto.ts';
-import { closing } from './year.ts';
+import { moving } from './move.ts';
+import { closing, OLD_SITE } from './year.ts';
 import { Jar } from './Jar.tsx';
 import { fold, HowItWorks, OpenNote, Paper, type Note } from './Paper.tsx';
 import { Privacy, Report, Terms } from './Legal.tsx';
@@ -443,7 +444,7 @@ function JarPassword({ me, vault, sync }: { me: Account; vault: Vault; sync: () 
     <form className="jar-password" onSubmit={(e) => { e.preventDefault(); void run(async () => { await (unlocking ? unlockVault(me.email, password) : setVaultPassword(me.email, password, asking || 'new')); await sync(); setPassword(''); setAsking(''); }); }}>
       <h2>{unlocking ? 'Enter your jar password' : status === 'none' ? 'Open your jars on any device' : 'Choose a new jar password'}</h2>
       {unlocking ? <p>It unlocks your jars in this browser. You only need to do this once here.</p>
-        : asking === 'forgot' ? <p>{lost ? `This browser can open ${here} of your ${me.jars.length} jars. The other ${lost === 1 ? 'one' : lost} will need ${lost === 1 ? 'its' : 'their'} link again, so do this on a device that opens them all if you can.${me.jars.some((j) => j.year !== YEAR && !saved.get(j.id).key) ? ' Jars from another year may still open at their own address.' : ''}` : 'This browser can open all your jars, so you won’t lose any.'}</p>
+        : asking === 'forgot' ? <p>{lost ? `This browser can open ${here} of your ${me.jars.length} jars. The other ${lost === 1 ? 'one' : lost} will need ${lost === 1 ? 'its' : 'their'} link again, so do this on a device that opens them all if you can.${me.jars.some((j) => j.old && !saved.get(j.id).key) ? ' Jars made before January 2 may still open at our old address.' : ''}` : 'This browser can open all your jars, so you won’t lose any.'}</p>
         : asking === 'change' ? <p>Your other devices will ask for the new password once.</p>
         : <p>Choose a jar password. After that, signing in and entering it opens your jars on any phone or computer, and you don’t need to keep personal links.</p>}
       {status === 'none' && gap && <p>{gap}</p>}
@@ -466,9 +467,9 @@ function JarRow({ jar, vault }: { jar: Account['jars'][number]; vault: Vault | u
   useEffect(() => { const { key } = saved.get(jar.id); if (key) readJar(key, jar.data).then((j) => setTitle(j.title), () => {}); }, [jar, vault]);
   return (
     <li>{title ? <a href={`/c/${jar.id}`}>{title}</a>
-      // Browsers keep keys per address, so a jar from another year may only open where it was made.
-      : jar.year !== YEAR ? <span className="no-key">{vault?.status === 'locked' && 'Enter your jar password, or '}<a href={`${siteOf(jar.year)}/c/${jar.id}`}>{vault?.status === 'locked' ? 'open' : 'Open'} your {jar.year} jar at its own address</a></span>
-      : <span className="no-key">{vault?.status === 'locked' ? 'Enter your jar password to open this jar.' : 'This device doesn’t have the key to this jar yet. Open the jar’s link here once, and its name will show up.'}</span>}
+      : <span className="no-key">{vault?.status === 'locked' ? 'Enter your jar password to open this jar.' : 'This device doesn’t have the key to this jar yet. Open the jar’s link here once, and its name will show up.'}
+        {/* Browsers keep keys per address, and this link brings them over. */}
+        {jar.old && <> If you used this browser before we moved, <a href={`${OLD_SITE}/c/${jar.id}`}>get the key from our old address</a>.</>}</span>}
       {jar.owner && <span>{jar.waiting ? `${jar.waiting} waiting to join` : `${jar.people} in, made by you`}</span>}</li>
   );
 }
@@ -575,5 +576,7 @@ function App() {
   return <Shell me={me}>{page}</Shell>;
 }
 
-watchExits();
-createRoot(document.getElementById('root')!).render(<App />);
+if (!moving()) {
+  watchExits();
+  createRoot(document.getElementById('root')!).render(<App />);
+}
