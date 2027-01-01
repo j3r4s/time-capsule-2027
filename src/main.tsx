@@ -8,7 +8,7 @@ import { forgetVault, PASSWORD_MIN, setVaultPassword, syncVault, unlockVault, ty
 import { failed, go, seen, watchExits } from './track.ts';
 import { newKey } from './crypto.ts';
 import { moving } from './move.ts';
-import { closing, OLD_SITE } from './year.ts';
+import { closing, fill, OLD_SITE, SENDER } from './year.ts';
 import { Jar } from './Jar.tsx';
 import { fold, HowItWorks, OpenNote, Paper, type Note } from './Paper.tsx';
 import { Privacy, Report, Terms } from './Legal.tsx';
@@ -482,7 +482,7 @@ function AccountPage({ me, reload, vault, sync }: { reload: () => Promise<void> 
   if (me === undefined) return <p className="loading" role="status">Checking your account</p>;
   if (!me) {
     return sent ? (
-      <section className="sheet"><h1>Check your email</h1><p>We sent a sign-in link to {sent}. It expires in 15 minutes. If you can’t find it, check your spam folder.</p><button type="button" className="quiet" onClick={() => setSent('')}>Use another address</button></section>
+      <section className="sheet"><h1>Check your email</h1><p>We sent a sign-in link to {sent}. It expires in 15 minutes.</p><p>If you can’t find it, look in your spam folder and move it to your inbox. Adding {fill(SENDER, YEAR)} to your contacts helps the next one arrive.</p><button type="button" className="quiet" onClick={() => setSent('')}>Use another address</button></section>
     ) : (
       <form className="sheet" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('POST', '/auth/request', { email }); setSent(email.trim()); seen('login_asked'); }); }}>
         <h1>Sign in or create an account</h1>

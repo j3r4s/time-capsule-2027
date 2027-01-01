@@ -8,7 +8,7 @@ import { newKey } from '../src/crypto.ts';
 import { readAnswers, readJar, sealEntry, sealJar } from '../src/api.ts';
 import { forgetVault, passwordKey, setVaultPassword, syncVault, unlockVault } from '../src/vault.ts';
 import { roundFor } from '../src/drand.ts';
-import { closing, fill, FIRST, LAST, MOVED, OLD_SITE, opening, SITE, yearAt } from '../src/year.ts';
+import { closing, fill, FIRST, LAST, MOVED, OLD_SITE, opening, SENDER, SITE, yearAt } from '../src/year.ts';
 
 const SECRET = 'Zanzibar-secret';
 const T0 = Date.parse('2027-01-01T00:00:00Z'), LOCK = Date.parse('2027-01-31T12:00:00Z'), OPEN = Date.parse('2027-12-31T12:00:00Z');
@@ -681,6 +681,7 @@ test('the year turns when most jars open, and everything a year needs is ready',
   const config = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
   for (const site of [SITE, OLD_SITE]) assert.ok(config.includes(`"pattern": "${new URL(site).host}"`), site);
   assert.ok(config.includes(`"SITE_URL": "${SITE}"`));
+  assert.ok(config.includes(`<${SENDER}>`));
   for (let y = FIRST; y <= LAST; y++) {
     assert.equal(readFileSync(new URL(`../public/share/${y}.png`, import.meta.url)).readUInt32BE(16), 1200, `picture ${y}`);
   }
