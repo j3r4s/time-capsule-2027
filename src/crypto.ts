@@ -3,12 +3,12 @@
 const enc = new TextEncoder(), dec = new TextDecoder('utf-8', { fatal: true });
 type Bytes = Uint8Array<ArrayBuffer>;
 
-function toText(bytes: Bytes) {
+export function toText(bytes: Bytes) {
   let s = '';
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 }
-const toBytes = (s: string): Bytes => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
+export const toBytes = (s: string): Bytes => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
 
 export const isKey = (s: unknown): s is string => typeof s === 'string' && /^[\w-]{43}$/.test(s);
 export const random = (bytes: number) => toText(crypto.getRandomValues(new Uint8Array(bytes)));

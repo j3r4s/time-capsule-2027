@@ -1,6 +1,6 @@
 # Legal records
 
-Not legal advice. Checked on December 31, 2026, and updated on January 1, 2027 for jar passwords. The public texts are in `src/Legal.tsx`; keep both in step.
+Not legal advice. Checked on December 31, 2026, and updated on January 1, 2027 for passwords and passkeys. The public texts are in `src/Legal.tsx`; keep both in step.
 
 ## Record of processing (GDPR Article 30)
 
@@ -10,7 +10,7 @@ Controller: the person named on the site's privacy page, Slovakia
 |---|---|---|---|---|
 | Encrypted jars and answers, dates, who was let in | Jar makers and members, people named in answers | Running the jar, Art. 6(1)(b); for people named in it, legitimate interest, Art. 6(1)(f) | 1 year after opening; unanswered requests 30 days after | Cloudflare |
 | Email address, email setting, sessions, time of the last email about join requests | Account holders | Sign-in, join request and opening emails, Art. 6(1)(b) | Until deleted; unused accounts 1 year | Cloudflare, Resend |
-| Keys to their jars, encrypted with a jar password we never get | Account holders who choose one | Opening jars on other devices, Art. 6(1)(b) | Until the account is deleted | Cloudflare |
+| Keys to their jars, encrypted with a password or passkey we never get; hash of a proof made from the password; number and time of recent wrong tries; public keys of passkeys with date and use count | Account holders who choose one | Signing in and opening jars on other devices, Art. 6(1)(b) | Until the account is deleted | Cloudflare |
 | IP address for rate limits, error logs without ids | Visitors | Security, Art. 6(1)(f) | About a minute; logs up to 7 days | Cloudflare |
 | Daily step totals | Nobody identifiable | Improving the site, Art. 6(1)(f) | 2 years | Cloudflare |
 
@@ -35,7 +35,7 @@ Answer within one month. Check it's really them by replying to the account's add
 
 ## If data leaks
 
-1. Stop it: roll back, change the Cloudflare and Resend keys, sign everyone out.
+1. Stop it: roll back (see the limit in `docs/running.md`) or fix it, change the Cloudflare and Resend keys, sign everyone out.
 2. Write down what happened, whose data, and what you did.
 3. If people could be harmed, tell the Slovak authority (dataprotection.gov.sk) within 72 hours of finding out.
 4. If the risk is high, tell the people affected too.

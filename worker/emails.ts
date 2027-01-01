@@ -59,7 +59,7 @@ export const openMail = (url: string, unsubscribe: string, year: number) => layo
   year, url, unsubscribe,
   subject: `Your ${year} jar is open`,
   heading: 'Your jar is open',
-  body: ['You can now read what everyone in your group predicted.', 'On a new phone or computer, sign in and enter your jar password. If you never chose one, use the link your group shared, because it has the key.'],
+  body: ['You can now read what everyone in your group predicted.', 'On a new phone or computer, sign in with your password or passkey. If you never chose one, use the link your group shared, because it has the key.'],
   action: 'Read the predictions',
   note: 'You’re getting this because you saved the jar to your account.',
   slips: [String(year), 'who was right?'],

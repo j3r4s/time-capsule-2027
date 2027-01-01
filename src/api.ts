@@ -6,7 +6,7 @@ export type Entry = { id: string; name: string; mine: boolean; approved: boolean
 type Status = { id: string; lockAt: number; openAt: number; now: number; locked: boolean; opened: boolean; owner: boolean; member: boolean };
 export type Capsule = Status & { title: string; questions: string[]; entries: Entry[]; stuck: boolean };
 type Sealed = Status & { data: string; beacon?: string | null; entries: { id: string; name: string; mine: boolean; approved: boolean; color: number; answers?: string; released?: string | null }[] };
-export type Account = { email: string; remind: boolean; runsSite?: boolean; jars: { id: string; data: string; old: boolean; owner: boolean; entries: string[]; people?: number; waiting?: number }[] };
+export type Account = { email: string; remind: boolean; fresh: boolean; passkeys: { id: string; at: number; opens: boolean }[]; runsSite?: boolean; jars: { id: string; data: string; old: boolean; owner: boolean; entries: string[]; people?: number; waiting?: number }[] };
 // `spares` are keys to this account's own answers that were written on other devices, by entry id.
 export type Saved = { key?: string; ownerToken?: string; entryId?: string; entryToken?: string; recovery?: string; spares?: Record<string, string> };
 
@@ -103,7 +103,7 @@ export async function fetchJar(id: string): Promise<Capsule> {
     if (jar || !isKey(k)) continue;
     try { jar = await readJar(k, raw.data); key = k; } catch { /* wrong or damaged key: try the next */ }
   }
-  if (!jar) throw new NoKey('This link is missing its key, the part after the # sign. If you saved this jar to an account, sign in there and enter your jar password. If not, ask your group to send the whole link again.');
+  if (!jar) throw new NoKey('This link is missing its key, the part after the # sign. If you saved this jar to an account, sign in there. If not, ask your group to send the whole link again.');
   // The date is sealed with the questions. A server that moved it could make people lock answers for too short a time.
   if (jar.openAt !== raw.openAt) throw new Error('The opening date doesn’t match the one this jar was made with. Don’t add anything, and tell the person who made it.');
   // A personal link can arrive cut off. Only tokens the server accepts on their own, without the account, may replace stored ones.

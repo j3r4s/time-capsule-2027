@@ -1,17 +1,21 @@
 import { joinMail, openMail, signInMail, type Mail } from './emails.ts';
+import { askKnown, askNew, checkKnown, checkNew } from './passkeys.ts';
 import { DRAND, MIRRORS, roundFor } from '../src/drand.ts';
 import { DEVICES, SOURCES, STEPS } from '../src/steps.ts';
 import { closing, fill, MOVED, OLD_SITE, opening, yearAt } from '../src/year.ts';
 
 const MIN = 60_000, DAY = 86_400_000;
 // The server only sees ciphertext, so it can limit size but not content. Browsers check the content.
-const LIMITS = { data: 9_000, name: 400, answers: 14_000, people: 50, waiting: 100, body: 20_480, vault: 100_000, vaultBody: 102_400 };
+const LIMITS = { data: 9_000, name: 400, answers: 14_000, people: 50, waiting: 100, body: 20_480, vault: 100_000, vaultBody: 102_400, wrapped: 400 };
 const COLORS = 8; // as many as src/style.css has papers
 const LOGIN_TTL = 15 * MIN, SESSION_TTL = 30 * DAY;
 const LOGINS_PER_EMAIL = 3; // per LOGIN_TTL
 const LOGINS_PER_DAY = 80; // site-wide, to stay inside Resend's free 100 emails a day. Raise it with your plan.
 const JOIN_MAILS_PER_DAY = 15; // site-wide, so sign-in emails always fit in the same 100
 const JOIN_MAIL_PAUSE = 180 * MIN; // per person, because anyone with a jar's link can ask to join
+const TRIES = 10, TRIES_PAUSE = 15 * MIN; // wrong passwords per account. Email links and passkeys keep working.
+const FRESH = 60 * MIN; // how long after signing in someone may change how the account is signed in to
+const CHALLENGE_TTL = 5 * MIN, PASSKEYS = 10;
 const COOKIE = '__Host-session';
 const HEADERS = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-h3GYPBFE6Av6zUWOZYeC83lN95g5tnhsj1pyM3woz/c='; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
@@ -25,7 +29,8 @@ const HEADERS = {
 type Capsule = { id: string; data: string; owner_hash: string; user_id: string | null; lock_at: number; open_at: number };
 type Entry = { id: string; name: string; answers: string; released: string | null; token_hash: string; user_id: string | null; approved: number; color: number };
 type Viewer = { user: User | null; hashes: string[] };
-type User = { id: string; email: string; remind: number };
+type User = { id: string; email: string; remind: number; session: string; expires_at: number };
+type Passkey = { id: string; user_id: string; public_key: string; counter: number; wrapped: string | null; created_at: number };
 type Json = Record<string, unknown>;
 type Result = { status?: number; data?: unknown; cookie?: string };
 
@@ -38,10 +43,8 @@ class MailError extends Error {
   constructor(status: number, name: string) { super(`Resend ${status} ${name}`); this.retry = [401, 403, 429].includes(status) || status >= 500; }
 }
 
-function secret(bytes: number) {
-  const raw = crypto.getRandomValues(new Uint8Array(bytes));
-  return btoa(String.fromCharCode(...raw)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-}
+const base64url = (raw: Uint8Array) => btoa(String.fromCharCode(...raw)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+const secret = (bytes: number) => base64url(crypto.getRandomValues(new Uint8Array(bytes)));
 // Every token is random and long, so a fast hash is enough. Only hashes are stored.
 async function sha256(s: string) {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
@@ -111,8 +114,18 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
   async function currentUser(req: Request, env: Env) {
     const token = req.headers.get('cookie')?.split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
     if (!token) return null;
-    return env.DB.prepare('SELECT u.id, u.email, u.remind FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires_at > ?')
+    return env.DB.prepare('SELECT u.id, u.email, u.remind, s.hash AS session, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires_at > ?')
       .bind(await sha256(token), clock()).first<User>();
+  }
+  async function startSession(env: Env, userId: string) {
+    const session = secret(32);
+    await env.DB.prepare('INSERT INTO sessions (hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(session), userId, clock() + SESSION_TTL).run();
+    return `${COOKIE}=${session}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL / 1000}`;
+  }
+  // A new password or passkey opens the account for good, so an old session someone left open is not enough to add one.
+  const isFresh = (user: User) => user.expires_at > clock() + SESSION_TTL - FRESH;
+  function needFresh(user: User) {
+    if (!isFresh(user)) throw new HttpError(403, 'For your safety, sign in again first. Then you have an hour to change this.');
   }
   async function findCapsule(env: Env, id: string) {
     const c = await env.DB.prepare('SELECT * FROM capsules WHERE id = ?').bind(id).first<Capsule>();
@@ -192,9 +205,81 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     const user = await env.DB.prepare(`INSERT INTO users (id, email, unsubscribe, created_at) VALUES (?, ?, ?, ?)
       ON CONFLICT (email) DO UPDATE SET email = excluded.email RETURNING id`).bind(secret(12), row.email, secret(24), now).first<{ id: string }>();
     if (!user) throw new Error('User was not created');
-    const session = secret(32);
-    await env.DB.prepare('INSERT INTO sessions (hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(session), user.id, now + SESSION_TTL).run();
-    return { data: { email: row.email }, cookie: `${COOKIE}=${session}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL / 1000}` };
+    return { data: { email: row.email }, cookie: await startSession(env, user.id) };
+  }
+
+  // The browser needs the salt before it can turn a password into anything. An address without a password gets a made-up
+  // one that stays the same, so one answer does not tell who has an account. It does change when a password is set or changed.
+  async function passwordSalt(req: Request, env: Env): Promise<Result> {
+    const email = emailAddress((await readJson(req)).email);
+    const row = await env.DB.prepare(`SELECT value, (SELECT v.salt FROM vaults v JOIN users u ON u.id = v.user_id WHERE u.email = ? AND v.login IS NOT NULL) AS salt
+      FROM secrets WHERE name = 'salt'`).bind(email).first<{ value: string; salt: string | null }>();
+    if (!row) throw new Error('The secret for salts is missing');
+    // Written exactly like a real one: 16 bytes in base64url.
+    const made = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`salt/${row.value}/${email}`))).slice(0, 16);
+    return { data: { salt: row.salt ?? base64url(made) } };
+  }
+
+  // `proof` is made from the password in the browser. The password itself, and the key it makes, never get here.
+  async function passwordLogin(req: Request, env: Env): Promise<Result> {
+    const body = await readJson(req), email = emailAddress(body.email), { proof } = body, now = clock();
+    const wrong = new HttpError(400, 'That email and password don’t go together. Check both, or get a link by email. After 10 wrong tries we stop checking for 15 minutes.');
+    if (typeof proof !== 'string' || !/^[\w-]{43}$/.test(proof)) throw wrong;
+    // Counted before checking and in one statement, so parallel guesses cannot slip past the limit.
+    // The second statement is a dead row, so that an address without an account takes a write as well, and as long.
+    const [{ results: [row] }] = await env.DB.batch<{ user_id: string; login: string }>([env.DB.prepare(`UPDATE vaults SET tries = CASE WHEN tries_at > ?2 THEN tries + 1 ELSE 1 END, tries_at = CASE WHEN tries_at > ?2 THEN tries_at ELSE ?3 END
+      WHERE user_id = (SELECT id FROM users WHERE email = ?1) AND login IS NOT NULL AND (tries < ${TRIES} OR tries_at <= ?2) RETURNING user_id, login`)
+      .bind(email, now - TRIES_PAUSE, now), env.DB.prepare('INSERT INTO challenges (challenge, expires_at) VALUES (?, 0)').bind(secret(32))]);
+    // Hashes are compared, so timing reveals nothing usable.
+    if (await sha256(proof) !== row?.login) throw wrong;
+    await env.DB.prepare('UPDATE vaults SET tries = 0 WHERE user_id = ?').bind(row.user_id).run();
+    return { data: { email }, cookie: await startSession(env, row.user_id) };
+  }
+
+  const newChallenge = (env: Env, challenge: string, userId: string | null) => env.DB.prepare('INSERT INTO challenges (challenge, user_id, expires_at) VALUES (?, ?, ?)').bind(challenge, userId, clock() + CHALLENGE_TTL).run();
+  const takeChallenge = (env: Env, userId: string | null) => async (challenge: string) => (await env.DB.prepare('DELETE FROM challenges WHERE challenge = ? AND user_id IS ? AND expires_at > ?').bind(challenge, userId, clock()).run()).meta.changes > 0;
+
+  async function passkeyLogin(req: Request, env: Env): Promise<Result> {
+    const { response } = await readJson(req), id = (response as Json | undefined)?.id;
+    const key = typeof id === 'string' && await env.DB.prepare('SELECT p.*, u.email FROM passkeys p JOIN users u ON u.id = p.user_id WHERE p.id = ?').bind(id).first<Passkey & { email: string }>();
+    const counter = key ? await checkKnown(env.SITE_URL, response, takeChallenge(env, null), key) : null;
+    if (!key || counter === null) throw new HttpError(400, 'That passkey didn’t work here. It may have been removed from your account. Use your password, or get a link by email.');
+    await env.DB.prepare('UPDATE passkeys SET counter = ? WHERE id = ?').bind(counter, key.id).run();
+    return { data: { email: key.email, id: key.id, wrapped: key.wrapped }, cookie: await startSession(env, key.user_id) };
+  }
+
+  async function passkeys(req: Request, env: Env, path: string, user: User): Promise<Result> {
+    if (path === '/api/me/passkeys/start' && req.method === 'POST') {
+      needFresh(user);
+      const have = (await env.DB.prepare('SELECT id FROM passkeys WHERE user_id = ?').bind(user.id).all<{ id: string }>()).results.map((k) => k.id);
+      if (have.length >= PASSKEYS) throw new HttpError(403, `An account can have ${PASSKEYS} passkeys. Remove one first.`);
+      const options = await askNew(env.SITE_URL, user, have);
+      await newChallenge(env, options.challenge, user.id);
+      return { data: options };
+    }
+    if (path === '/api/me/passkeys' && req.method === 'POST') {
+      needFresh(user);
+      const key = await checkNew(env.SITE_URL, (await readJson(req)).response, takeChallenge(env, user.id));
+      const { meta } = key ? await env.DB.prepare(`INSERT INTO passkeys (id, user_id, public_key, counter, created_at) SELECT ?1, ?2, ?3, ?4, ?5
+        WHERE (SELECT count(*) FROM passkeys WHERE user_id = ?2) < ${PASSKEYS} ON CONFLICT DO NOTHING`).bind(key.id, user.id, key.public_key, key.counter, clock()).run() : { meta: { changes: 0 } };
+      if (!key || !meta.changes) throw new HttpError(400, 'The passkey could not be added. Try again.');
+      return { status: 201, data: { id: key.id } };
+    }
+    const id = path.match(/^\/api\/me\/passkeys\/([\w-]+)$/)?.[1];
+    if (id && req.method === 'PUT') {
+      const { meta } = await env.DB.prepare('UPDATE passkeys SET wrapped = ? WHERE id = ? AND user_id = ?').bind(sealed((await readJson(req)).wrapped, LIMITS.wrapped), id, user.id).run();
+      if (!meta.changes) throw new HttpError(404, 'That passkey is already gone.');
+      return { status: 204 };
+    }
+    if (id && req.method === 'DELETE') {
+      // Whoever signed in with it is signed out too. Otherwise a stolen phone could add the next one right away.
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM passkeys WHERE id = ? AND user_id = ?').bind(id, user.id),
+        env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND hash != ?').bind(user.id, user.session),
+      ]);
+      return { status: 204 };
+    }
+    throw new HttpError(405, 'Not supported.');
   }
 
   // The person who runs the site, signed in with the address in the OWNER_EMAIL secret. Without it, nobody.
@@ -233,7 +318,8 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         FROM capsules c WHERE c.user_id = ?1 OR EXISTS (SELECT 1 FROM entries e WHERE e.capsule_id = c.id AND e.user_id = ?1)
         ORDER BY c.created_at DESC LIMIT 200`).bind(user.id).all<{ id: string; data: string; created_at: number; owner: number; people: number; waiting: number }>();
       const mine = (await env.DB.prepare('SELECT id, capsule_id FROM entries WHERE user_id = ?').bind(user.id).all<{ id: string; capsule_id: string }>()).results;
-      return { data: { email: user.email, remind: Boolean(user.remind), ...(runsSite(env, user) && { runsSite: true }), jars: results.map((j) => {
+      const keys = (await env.DB.prepare('SELECT id, created_at, wrapped IS NOT NULL AS opens FROM passkeys WHERE user_id = ? ORDER BY created_at').bind(user.id).all<{ id: string; created_at: number; opens: number }>()).results;
+      return { data: { email: user.email, remind: Boolean(user.remind), fresh: isFresh(user), passkeys: keys.map((k) => ({ id: k.id, at: k.created_at, opens: Boolean(k.opens) })), ...(runsSite(env, user) && { runsSite: true }), jars: results.map((j) => {
         const owner = Boolean(j.owner);
         return { id: j.id, data: j.data, old: j.created_at < MOVED, owner, entries: mine.filter((e) => e.capsule_id === j.id).map((e) => e.id), ...(owner && { people: j.people, waiting: j.waiting }) };
       }) } };
@@ -251,6 +337,8 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         env.DB.prepare('UPDATE entries SET user_id = NULL WHERE user_id = ?').bind(user.id),
         env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
         env.DB.prepare('DELETE FROM vaults WHERE user_id = ?').bind(user.id),
+        env.DB.prepare('DELETE FROM passkeys WHERE user_id = ?').bind(user.id),
+        env.DB.prepare('DELETE FROM challenges WHERE user_id = ?').bind(user.id),
         // The links stop working and the address goes, but the rows still count towards the daily limit until cleanup.
         // Otherwise signing in and deleting the account over and over could use up everyone's sign-in emails.
         env.DB.prepare("UPDATE login_tokens SET email = '', expires_at = 0 WHERE email = ?").bind(user.email),
@@ -263,19 +351,41 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
       return { status: 204, cookie: signedOut };
     }
+    if (path === '/api/me/passkeys' || path.startsWith('/api/me/passkeys/')) return passkeys(req, env, path, user);
     // The keys to this person's jars, encrypted with a password the server never sees.
     if (path === '/api/me/vault' && req.method === 'GET') {
-      return { data: await env.DB.prepare('SELECT salt, data, version FROM vaults WHERE user_id = ?').bind(user.id).first() };
+      const v = await env.DB.prepare('SELECT salt, data, version, wrapped FROM vaults WHERE user_id = ?').bind(user.id).first();
+      return { data: v };
     }
-    if (path === '/api/me/vault' && req.method === 'PUT') {
+    // Saves that change how someone signs in have a path of their own, so an older release refuses them instead of saving half.
+    if ((path === '/api/me/vault' || path === '/api/me/vault/password') && req.method === 'PUT') {
       const body = await readJson(req, LIMITS.vaultBody), data = sealed(body.data, LIMITS.vault), { salt, version } = body;
       if (typeof salt !== 'string' || !/^[\w-]{22}$/.test(salt) || !Number.isSafeInteger(version)) throw new HttpError(400, 'Reload the page and try again.');
       // The browser says whose keys these are, in case another account signed in from another tab meanwhile.
       if (body.email !== user.email) throw new HttpError(409, 'You’re no longer signed in to this account here. Reload the page.');
       // Saves only over the version the browser read, so two devices can't undo each other.
-      const { meta } = version === 0
-        ? await env.DB.prepare('INSERT INTO vaults (user_id, salt, data, version) VALUES (?, ?, ?, 1) ON CONFLICT DO NOTHING').bind(user.id, salt, data).run()
-        : await env.DB.prepare('UPDATE vaults SET salt = ?, data = ?, version = version + 1 WHERE user_id = ? AND version = ?').bind(salt, data, user.id, version).run();
+      const old = await env.DB.prepare('SELECT salt, wrapped FROM vaults WHERE user_id = ? AND version = ?').bind(user.id, version).first<{ salt: string; wrapped: string | null }>();
+      if (version !== 0 && !old) return { data: { saved: false } };
+      // Another salt means another password. A proof changes how this account is signed in to, even with the same one.
+      const changes = old?.salt !== salt, both = body.wrapped !== undefined || body.proof !== undefined;
+      if (changes || both) needFresh(user);
+      // Pages from before passwords could sign in send no proof, and can't read a newer account. Their reset would empty it.
+      if (old?.wrapped && changes && !both) throw new HttpError(400, 'This page is out of date. Reload it and try again.');
+      if (both && (typeof body.proof !== 'string' || !/^[\w-]{43}$/.test(body.proof))) throw new HttpError(400, 'Reload the page and try again.');
+      if (both && old?.wrapped && !changes) throw new HttpError(400, 'Reload the page and try again.');
+      const wrapped = both ? sealed(body.wrapped, LIMITS.wrapped) : null, login = both ? await sha256(body.proof as string) : null;
+      const write = version === 0
+        ? env.DB.prepare('INSERT INTO vaults (user_id, salt, data, version, wrapped, login) VALUES (?, ?, ?, 1, ?, ?) ON CONFLICT DO NOTHING').bind(user.id, salt, data, wrapped, login)
+        : both || changes
+          ? env.DB.prepare('UPDATE vaults SET salt = ?, data = ?, wrapped = ?, login = ?, tries = 0, version = version + 1 WHERE user_id = ? AND version = ?').bind(salt, data, wrapped, login, user.id, version)
+          : env.DB.prepare('UPDATE vaults SET data = ?, version = version + 1 WHERE user_id = ? AND version = ?').bind(data, user.id, version);
+      // Only if this very change was saved, which its new salt tells. Whoever knew the old password should not stay signed in
+      // with it, and after a reset the passkeys hold a key that opens nothing any more.
+      const ours = 'AND EXISTS (SELECT 1 FROM vaults WHERE user_id = ?1 AND salt = ?2)';
+      const [{ meta }] = await env.DB.batch([write, ...(old && changes ? [
+        env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?1 AND hash != ?3 ${ours}`).bind(user.id, salt, user.session),
+        ...(body.reset === true ? [env.DB.prepare(`UPDATE passkeys SET wrapped = NULL WHERE user_id = ?1 ${ours}`).bind(user.id, salt)] : []),
+      ] : [])]);
       return { data: { saved: meta.changes > 0 } };
     }
     if (path === '/api/me/claim' && req.method === 'POST') {
@@ -344,7 +454,9 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     const path = url.pathname, write = req.method !== 'GET';
     if (write) {
       const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
-      const limiter = path.startsWith('/api/auth/') ? env.AUTH_LIMIT : path === '/api/seen' ? env.STATS_LIMIT : env.WRITE_LIMIT;
+      // The strict limit is for what checks or sends something. The step before it gives nothing away.
+      const strict = path.startsWith('/api/auth/') && path !== '/api/auth/salt' && path !== '/api/auth/passkey/start';
+      const limiter = strict ? env.AUTH_LIMIT : path === '/api/seen' ? env.STATS_LIMIT : env.WRITE_LIMIT;
       if (!(await limiter.limit({ key: ip })).success) throw new HttpError(429, 'Too many changes at once. Wait a minute and try again.');
     }
     // Mail apps send one-click unsubscribes without an Origin; the token is the permission.
@@ -364,6 +476,14 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     }
     if (path === '/api/auth/request' && req.method === 'POST') return requestLogin(req, env, site!);
     if (path === '/api/auth/verify' && req.method === 'POST') return verifyLogin(req, env);
+    if (path === '/api/auth/salt' && req.method === 'POST') return passwordSalt(req, env);
+    if (path === '/api/auth/password' && req.method === 'POST') return passwordLogin(req, env);
+    if (path === '/api/auth/passkey/start' && req.method === 'POST') {
+      const options = await askKnown(env.SITE_URL);
+      await newChallenge(env, options.challenge, null);
+      return { data: options };
+    }
+    if (path === '/api/auth/passkey' && req.method === 'POST') return passkeyLogin(req, env);
 
     const user = await currentUser(req, env);
     if (path === '/api/me' || path.startsWith('/api/me/')) return account(req, env, path, user);
@@ -504,8 +624,8 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         return url.pathname.startsWith('/api/') ? json(await api(req, env, url)) : await page(env, url);
       } catch (err) {
         if (err instanceof HttpError) return json({ status: err.status, data: { error: err.message } });
-        // The route without its id, so logs never say which jar.
-        logError(`request_failed ${req.method} ${url.pathname.replace(/^(\/(?:api\/capsules|c)\/)[^/]+(\/entries\/[^/]+)?/, '$1…')}`, err);
+        // The route without its id, so logs never say which jar or passkey.
+        logError(`request_failed ${req.method} ${url.pathname.replace(/^(\/(?:api\/capsules|api\/me\/passkeys|c)\/)[^/]+(\/entries\/[^/]+)?/, '$1…')}`, err);
         return json({ status: 500, data: { error: 'Something broke on our side. Try again in a minute.' } });
       }
     },
@@ -514,6 +634,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       await env.DB.batch([
         env.DB.prepare('DELETE FROM login_tokens WHERE created_at < ?').bind(now - DAY),
         env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
+        env.DB.prepare('DELETE FROM challenges WHERE expires_at < ?').bind(now),
         env.DB.prepare('DELETE FROM join_mails WHERE at < ?').bind(now - DAY - MIN),
         // The storage times promised on the privacy page.
         env.DB.prepare('DELETE FROM entries WHERE capsule_id IN (SELECT id FROM capsules WHERE open_at < ?1) OR (approved = 0 AND capsule_id IN (SELECT id FROM capsules WHERE open_at < ?2))').bind(now - 365 * DAY, now - 30 * DAY),

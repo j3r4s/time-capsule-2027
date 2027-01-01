@@ -20,15 +20,15 @@ export function Privacy() {
       <p>The {YEAR} jar is run by {who}, who is responsible for your data. Write to <Mail /> about anything on this page.</p>
       <h2>What we can’t read</h2>
       <p>Your browser encrypts group names, questions, first names and answers before sending them. The key is the part of your jar’s link after the # sign, and browsers don’t send that part to us. If everyone in a group loses the link, we can’t open the jar for them.</p>
-      <p>If you choose a jar password, your account also keeps the keys to your jars. Your browser encrypts them with that password first, and we never get the password. We can’t read the keys or reset the password.</p>
+      <p>If you choose a password, your account also keeps the keys to your jars. Your browser encrypts them first, in a way that only your password or one of your passkeys can undo. We never get the password. When you sign in with it, your browser sends us a proof made from it, which can’t open your jars. We can’t read the keys or tell you a password you forgot.</p>
       <h2>Who can read your answers, and when</h2>
       <p>Once the jar opens, the people its maker let in can read them. Before that nobody can, even with the link and a copy of our database. The answers are locked with drand, a public service run by about 20 organisations, which publishes the value that unlocks them on opening day.</p>
-      <p>If drand ever shut down, your browser still has the key to your own answers, and so do your personal link and your account if you chose a jar password. When you visit the jar a day or more after it should have opened, your browser shares your answers with the group again without that lock.</p>
+      <p>If drand ever shut down, your browser still has the key to your own answers, and so do your personal link and your account if you chose a password. When you visit the jar a day or more after it should have opened, your browser shares your answers with the group again without that lock.</p>
       <h2>What we store, and why</h2>
       <ul className="points">
         <li>Your jar and predictions, encrypted, with the dates it was made and opens and who was let in. We need this to run the jar you asked for (GDPR Article 6(1)(b)).</li>
         <li>Your email address, your jars, your email setting and when we last emailed you about them, if you make an account. We need this to sign you in and tell you when someone asks to join a jar you made or a jar opens (Article 6(1)(b)).</li>
-        <li>The keys to your jars, encrypted with your jar password, if you choose one. We need this to open your jars on your other devices (Article 6(1)(b)). They’re deleted with your account.</li>
+        <li>If you choose a password: the keys to your jars, encrypted, a scrambled proof of the password, and how many wrong passwords were tried lately and when. If you add a passkey: its public half, when you added it and how often it was used, if your device counts that. We need this to sign you in and open your jars on your other devices (Article 6(1)(b)). It’s deleted with your account.</li>
         <li>Your internet address, for about a minute, when you change something. It stops one person from flooding the site. Error reports may be kept for up to 7 days and don’t name your jar. We have a legitimate interest in keeping the site safe and working (Article 6(1)(f)).</li>
         <li>Daily totals of how often each step is reached, where people leave, phone or computer, and which kind of site they came from. We have a legitimate interest in seeing what works (Article 6(1)(f)). The totals can’t be traced back to you.</li>
       </ul>
@@ -47,7 +47,7 @@ export function Privacy() {
       <h2>Age</h2>
       <p>You have to be at least 16 to use this site. If someone younger has, write to us and we’ll delete their data.</p>
       <h2>What can still go wrong</h2>
-      <p>Someone in your group could share what they read, and someone with access to your phone could open your jars. If our database or your email account were broken into, someone could try to guess your jar password, so pick a long one you don’t use anywhere else. Your browser also runs the code this site sends, so you’re trusting us to send honest code. If your data ever leaks and that puts you at risk, we’ll tell you by email or on this site.</p>
+      <p>Someone in your group could share what they read, and someone with access to your phone could open your jars. If our database or your email account were broken into, someone could try to guess your password, so pick a long one you don’t use anywhere else. Your browser also runs the code this site sends, so you’re trusting us to send honest code. If your data ever leaks and that puts you at risk, we’ll tell you by email or on this site.</p>
     </Page>
   );
 }

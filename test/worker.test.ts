@@ -4,15 +4,15 @@ import { readFileSync } from 'node:fs';
 import { getPlatformProxy } from 'wrangler';
 import { createWorker } from '../worker/index.ts';
 
-import { newKey } from '../src/crypto.ts';
+import { newKey, random, seal, toBytes, toText } from '../src/crypto.ts';
 import { readAnswers, readJar, sealEntry, sealJar } from '../src/api.ts';
-import { forgetVault, passwordKey, setVaultPassword, syncVault, unlockVault } from '../src/vault.ts';
+import { forgetVault, passwordKey, passwordProof, setVaultPassword, signInWithPassword, syncVault, unlockVault, usePasskey } from '../src/vault.ts';
 import { roundFor } from '../src/drand.ts';
 import { closing, fill, FIRST, LAST, MOVED, OLD_SITE, opening, SENDER, SITE, yearAt } from '../src/year.ts';
 
 const SECRET = 'Zanzibar-secret';
 const T0 = Date.parse('2027-01-01T00:00:00Z'), LOCK = Date.parse('2027-01-31T12:00:00Z'), OPEN = Date.parse('2027-12-31T12:00:00Z');
-let proxy: any, env: any, now = T0, mails: any[] = [], mailStatus = 200, limited = false, drandCalls = 0;
+let proxy: any, env: any, now = T0, mails: any[] = [], mailStatus = 200, limited = false, strict = 0, drandCalls = 0;
 let drand: (url: string) => string | null = () => null;
 const worker = createWorker(() => now, (async (url: string, init: any) => {
   if (url.includes('drand')) {
@@ -33,16 +33,16 @@ before(async () => {
   const limiter = { limit: async () => ({ success: !limited }) };
   env = {
     DB: proxy.env.DB, SITE_URL: SITE, MAIL_FROM: `The YEAR jar <${SENDER}>`, RESEND_API_KEY: 'test-key', OWNER_EMAIL: 'boss@example.com',
-    AUTH_LIMIT: limiter, WRITE_LIMIT: limiter, STATS_LIMIT: limiter,
+    AUTH_LIMIT: { limit: async () => { strict++; return { success: !limited }; } }, WRITE_LIMIT: limiter, STATS_LIMIT: limiter,
     ASSETS: { fetch: async () => new Response(readFileSync(new URL('../index.html', import.meta.url), 'utf8')) },
   };
-  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('');
-  await env.DB.batch(sql.split(';').map((s) => s.trim()).filter(Boolean).map((s) => env.DB.prepare(s)));
+  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails', '0005_password_passkeys'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('\n');
+  await env.DB.batch(sql.split(/;[ \t]*(?:\n|$)/).map((s) => s.trim()).filter(Boolean).map((s) => env.DB.prepare(s)));
 });
 after(() => proxy.dispose());
 beforeEach(async () => {
   now = T0; mails = []; drandCalls = 0; drand = () => null; mailStatus = 200; limited = false; env.RESEND_API_KEY = 'test-key';
-  await env.DB.batch(['stats', 'beacons', 'reminders', 'join_mails', 'entries', 'capsules', 'vaults', 'sessions', 'login_tokens', 'users'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.batch(['stats', 'beacons', 'reminders', 'join_mails', 'entries', 'capsules', 'vaults', 'passkeys', 'challenges', 'sessions', 'login_tokens', 'users'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 type Opts = { cookie?: string; token?: string; origin?: string; site?: string };
@@ -566,7 +566,7 @@ test('the account holds encrypted keys for its owner only, and devices cannot ov
   assert.deepEqual((await Promise.all([put(v(0), sam), put(v(0), sam)])).map((r) => r.body.saved).sort(), [false, true]);
   assert.deepEqual((await put(v(1, 'B'.repeat(60)), sam)).body, { saved: true });
   assert.deepEqual((await put(v(1, 'C'.repeat(60)), sam)).body, { saved: false });
-  assert.deepEqual(await get(sam), { salt: 's'.repeat(22), data: 'B'.repeat(60), version: 2 });
+  assert.deepEqual(await get(sam), { salt: 's'.repeat(22), data: 'B'.repeat(60), version: 2, wrapped: null });
   assert.equal(await get(mia), null);
   assert.equal((await put(v(0), mia)).status, 409); // meant for another account
   assert.equal((await put({ ...v(2), email: undefined }, sam)).status, 409);
@@ -588,14 +588,19 @@ async function browsers(work: (use: (name: string, cookie?: string) => Map<strin
   });
   Object.defineProperty(g, 'localStorage', { value: storage, configurable: true, writable: true });
   g.location = { hash: '', origin: SITE }; g.history = { replaceState: () => {} };
-  g.fetch = async (path: string, init: any) => { wire += init.body ?? ''; const cookie = init.credentials === 'omit' ? '' : cookies.get(name); return worker.fetch(new Request(SITE + path, { ...init, headers: { ...init.headers, origin: SITE, ...(cookie && { cookie }) } }), env); };
+  g.fetch = async (path: string, init: any) => {
+    wire += init.body ?? '';
+    const cookie = init.credentials === 'omit' ? '' : cookies.get(name), res = await worker.fetch(new Request(SITE + path, { ...init, headers: { ...init.headers, origin: SITE, ...(cookie && { cookie }) } }), env);
+    if (res.headers.get('set-cookie')) cookies.set(name, res.headers.get('set-cookie')!.split(';')[0]);
+    return res;
+  };
   try {
     await work((who, cookie) => { name = who; if (!all.has(who)) all.set(who, new Map()); cookies.set(who, cookie ?? cookies.get(who)); return box(); }, () => wire);
   } finally { g.fetch = realFetch; for (const [k, d] of had) if (d) Object.defineProperty(g, k, d); else delete g[k]; }
 }
 const SAM = 'sam@example.com', MIA = 'mia@example.com', PASS = 'correct horse battery';
 
-test('a jar password opens every jar on a new device, and the server learns nothing', async () => {
+test('a password opens every jar on a new device, and the server learns nothing', async () => {
   const { saved, fetchJar } = await import('../src/api.ts');
   const sam = await signIn(SAM), jar = await make({ cookie: sam }), mine = (await join(jar.id, 'Sam', { cookie: sam })).body;
   const recovery = newKey();
@@ -615,7 +620,7 @@ test('a jar password opens every jar on a new device, and the server learns noth
     assert.equal((await syncVault()).status, 'locked');
     await assert.rejects(setVaultPassword(SAM, 'another password', 'new'), /already chose/);
     await assert.rejects(setVaultPassword(SAM, 'another password', 'change'), /changed on another/);
-    await assert.rejects(unlockVault(SAM, 'correct horse batterz'), /isn’t your jar password/);
+    await assert.rejects(unlockVault(SAM, 'correct horse batterz'), /isn’t your password/);
     assert.equal(box.size, 0);
     await unlockVault(SAM, PASS);
     await syncVault();
@@ -633,10 +638,9 @@ test('a jar password opens every jar on a new device, and the server learns noth
     assert.equal((await syncVault()).held.length, 2);
     assert.equal(saved.get(second.id).key, key);
 
-    // Changing the password locks the other device until it is entered there.
+    // After a change only the new password works, and a device that was open stays in step.
     await setVaultPassword(SAM, 'a brand new password', 'change');
     use('laptop');
-    assert.equal((await syncVault()).status, 'locked');
     await assert.rejects(unlockVault(SAM, PASS));
     await unlockVault(SAM, 'a brand new password');
     assert.equal((await syncVault()).held.length, 2);
@@ -778,6 +782,263 @@ test('a new or broken personal link never harms what the account keeps', async (
     await open(key, '', three.id, three.entryToken, 'broken');
     assert.deepEqual([saved.get(jar.id).entryId, saved.get(jar.id).recovery], [three.id, undefined]);
     (globalThis as any).history.replaceState = real;
+  });
+});
+
+test('one password signs in and opens the jars, and the server cannot open anything with what it gets', async () => {
+  const { saved } = await import('../src/api.ts');
+  const sam = await signIn(SAM), jar = await make({ cookie: sam });
+  await browsers(async (use, wire) => {
+    use('phone', sam);
+    saved.set(jar.id, { key, ownerToken: jar.ownerToken });
+    await setVaultPassword(SAM, PASS, 'new'); await syncVault();
+    const box = use('laptop', '');
+    await assert.rejects(signInWithPassword(SAM, 'not the password'), /don’t go together/);
+    assert.equal(box.size, 0);
+    mails = [];
+    await signInWithPassword(' Sam@Example.com ', PASS);
+    assert.deepEqual((await syncVault()).held, [jar.id]);
+    assert.equal(saved.get(jar.id).key, key);
+    assert.equal(mails.length, 0);
+
+    const row = await env.DB.prepare('SELECT * FROM vaults').first() as any, passKey = await passwordKey(PASS, row.salt), proof = await passwordProof(passKey);
+    const account = JSON.parse(use('phone').get('jar-vault')!).keys[0], seen = JSON.stringify(row) + wire();
+    assert.ok(wire().includes(proof) && !JSON.stringify(row).includes(proof));
+    for (const word of [PASS, passKey, account, key]) assert.ok(!seen.includes(word));
+
+    // Changing it ends the other sessions, and the old password stops working.
+    await setVaultPassword(SAM, 'a brand new password', 'change');
+    assert.equal((await syncVault()).status, 'open');
+    use('laptop');
+    await assert.rejects(syncVault().then((v) => { if (v.status === 'none') throw new Error('signed out'); }), /signed out/);
+    await assert.rejects(signInWithPassword(SAM, PASS), /don’t go together/);
+    await signInWithPassword(SAM, 'a brand new password');
+    assert.equal((await syncVault()).status, 'open');
+
+    // An account from before this keeps working, and its password can sign in once a browser that knows it has been by.
+    const old = await passwordKey(PASS, 'o'.repeat(22));
+    await env.DB.prepare('UPDATE vaults SET salt = ?, data = ?, wrapped = NULL, login = NULL').bind('o'.repeat(22), await seal(old, 'vault', { jars: { [jar.id]: { key } } }, 1024)).run();
+    use('older', '');
+    await assert.rejects(signInWithPassword(SAM, PASS), /don’t go together/);
+    const older = use('older', await signIn(SAM));
+    // An older release may still answer for a moment. Then nothing changes, and the password still opens the account.
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (path: string, init: any) => path.endsWith('/vault/password') ? Response.json({ error: 'Not found.' }, { status: 404 }) : real(path, init)) as any;
+    older.set('jar-vault', JSON.stringify({ email: SAM, keys: [old], brought: [] }));
+    await assert.rejects(syncVault(), /Not found/);
+    globalThis.fetch = real;
+    assert.ok(JSON.parse(older.get('jar-vault')!).keys.includes(old));
+    older.set('jar-vault', JSON.stringify({ email: SAM, keys: [old], brought: [] }));
+    now += 48 * 3_600_000;
+    const waiting = await syncVault(); // opens as before, but someone signed in long ago can't add a way in
+    assert.deepEqual([waiting.held, waiting.older, (await env.DB.prepare('SELECT login FROM vaults').first()).login], [[jar.id], true, null]);
+    const again = use('older', await signIn(SAM));
+    assert.equal(again, older);
+    const done = await syncVault();
+    assert.deepEqual([done.held, done.older], [[jar.id], undefined]);
+    assert.equal(JSON.parse(older.get('jar-vault')!).keys.length, 1);
+    use('fresh', '');
+    await signInWithPassword(SAM, PASS);
+    assert.deepEqual((await syncVault()).held, [jar.id]);
+  });
+});
+
+test('passwords cannot be guessed online, and nobody can tell who has an account', async () => {
+  const cookie = await signIn(SAM), good = random(32), salt = random(16);
+  const v = { salt, data: 'A'.repeat(60), version: 0, email: SAM, wrapped: 'W'.repeat(60), proof: good };
+  assert.equal((await call('PUT', '/api/me/vault', { ...v, proof: undefined }, { cookie })).status, 400);
+  assert.deepEqual((await call('PUT', '/api/me/vault', v, { cookie })).body, { saved: true });
+  const attempt = (proof: unknown, email = SAM) => call('POST', '/api/auth/password', { email, proof });
+  const nobody = await call('POST', '/api/auth/salt', { email: 'nobody@example.com' });
+  assert.deepEqual((await call('POST', '/api/auth/salt', { email: SAM })).body, { salt });
+  const made = await Promise.all(Array.from({ length: 20 }, async (_, i) => (await call('POST', '/api/auth/salt', { email: `nobody${i}@example.com` })).body.salt as string));
+  for (const s of [nobody.body.salt, ...made]) assert.equal(toText(toBytes(s)), s); // 16 bytes, like a real one
+  assert.ok(made.every((s) => toBytes(s).length === 16) && /[A-Z]/.test(made.join('')) && /[g-z]/.test(made.join('')));
+  assert.deepEqual((await call('POST', '/api/auth/salt', { email: 'nobody@example.com' })).body, nobody.body);
+  strict = 0;
+  const miss = await attempt(random(32));
+  await call('POST', '/api/auth/salt', { email: SAM }); await call('POST', '/api/auth/passkey/start', {}); await call('POST', '/api/auth/passkey', {});
+  assert.equal(strict, 2); // a typo must not use up someone's tries twice as fast
+  assert.equal(miss.status, 400); assert.equal(miss.setCookie, null);
+  for (const other of [await attempt(good, 'nobody@example.com'), await attempt(undefined), await attempt('x'), await attempt(null)]) assert.deepEqual([other.status, other.body], [miss.status, miss.body]);
+  assert.equal((await attempt(good)).status, 200); // and starts the count again
+  await Promise.all(Array.from({ length: 12 }, () => attempt(random(32))));
+  assert.deepEqual((await attempt(good)).body, miss.body);
+  now += 16 * 60_000;
+  assert.equal((await attempt(good)).status, 200);
+  assert.equal((await call('POST', '/api/auth/password', { email: SAM, proof: good }, { origin: 'https://evil.example' })).status, 403);
+  // Signed in too long ago to change how the account is signed in to, but not to save jars.
+  const late = { ...v, version: 1, salt: random(16) };
+  now = T0 + 61 * 60_000;
+  assert.equal((await call('PUT', '/api/me/vault', late, { cookie })).status, 403);
+  assert.equal((await call('PUT', '/api/me/vault', { ...v, version: 1 }, { cookie })).status, 403);
+  // Even on an account from before passwords could sign in, and with the same salt.
+  const { wrapped, login } = await env.DB.prepare('SELECT wrapped, login FROM vaults').first();
+  await env.DB.prepare('UPDATE vaults SET wrapped = NULL, login = NULL').run();
+  assert.equal((await call('PUT', '/api/me/vault', { ...v, version: 1 }, { cookie })).status, 403);
+  await env.DB.prepare('UPDATE vaults SET wrapped = ?, login = ?').bind(wrapped, login).run();
+  // Another device was faster. That is no reason to ask for a new sign-in.
+  assert.deepEqual((await call('PUT', '/api/me/vault', { salt, data: 'C'.repeat(60), version: 7, email: SAM }, { cookie })).body, { saved: false });
+  assert.deepEqual((await call('PUT', '/api/me/vault', { salt, data: 'B'.repeat(60), version: 1, email: SAM }, { cookie })).body, { saved: true });
+  assert.equal((await attempt(good)).status, 200);
+  // A page from before this release can't read the account, so it must not reset it either.
+  now += 16 * 60_000;
+  const recent = await signIn(SAM);
+  const reset = await call('PUT', '/api/me/vault', { salt: random(16), data: 'D'.repeat(60), version: 2, email: SAM }, { cookie: recent });
+  assert.deepEqual([reset.status, /out of date/.test(reset.body.error)], [400, true]);
+  // The release before this one would save a new salt and nothing else that changed. The database refuses.
+  await assert.rejects(env.DB.prepare('UPDATE vaults SET salt = ?, data = ?, version = version + 1').bind(random(16), 'E'.repeat(60)).run(), /newer account/);
+  assert.equal((await attempt(good)).status, 200);
+  // The made-up salts don't depend on anything that gets replaced.
+  env.RESEND_API_KEY = 'another-key';
+  assert.deepEqual((await call('POST', '/api/auth/salt', { email: 'nobody@example.com' })).body, nobody.body);
+});
+
+// A passkey in software. Signs exactly what a phone or security key would.
+async function authenticator(rpId = new URL(SITE).hostname) {
+  const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
+  const jwk = await crypto.subtle.exportKey('jwk', keys.publicKey), id = crypto.getRandomValues(new Uint8Array(16)), b = (...n: number[]) => Uint8Array.from(n);
+  const join = (...parts: Uint8Array[]) => Uint8Array.from(parts.flatMap((p) => [...p])), hash = async (x: Uint8Array) => new Uint8Array(await crypto.subtle.digest('SHA-256', x as BufferSource));
+  let uses = 0;
+  const client = (type: string, challenge: string, origin: string) => new TextEncoder().encode(JSON.stringify({ type, challenge, origin, crossOrigin: false }));
+  const head = async (flags: number) => join(await hash(new TextEncoder().encode(rpId)), b(flags, 0, 0, 0, uses));
+  const wrap = (response: object) => ({ id: toText(id), rawId: toText(id), type: 'public-key', clientExtensionResults: {}, response });
+  return {
+    id: toText(id),
+    async create(challenge: string, { origin = SITE, flags = 0x45 } = {}) {
+      const cose = join(b(0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32), toBytes(jwk.x!), b(0x22, 0x58, 32), toBytes(jwk.y!));
+      const auth = join(await head(flags), new Uint8Array(16), b(0, id.length), id, cose), t = (s: string) => join(b(0x60 + s.length), new TextEncoder().encode(s));
+      const attestation = join(b(0xa3), t('fmt'), t('none'), t('attStmt'), b(0xa0), t('authData'), b(0x58, auth.length), auth);
+      return wrap({ clientDataJSON: toText(client('webauthn.create', challenge, origin) as any), attestationObject: toText(attestation as any) });
+    },
+    async get(challenge: string, { origin = SITE, flags = 5, user = undefined as string | undefined, count = ++uses } = {}) {
+      uses = count;
+      const auth = await head(flags), data = client('webauthn.get', challenge, origin);
+      const raw = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keys.privateKey, join(auth, await hash(data)) as BufferSource));
+      const int = (x: Uint8Array) => { let i = 0; while (i < 31 && !x[i]) i++; const v = x[i] > 127 ? join(b(0), x.slice(i)) : x.slice(i); return join(b(2, v.length), v); };
+      const rs = join(int(raw.slice(0, 32)), int(raw.slice(32)));
+      return wrap({ clientDataJSON: toText(data as any), authenticatorData: toText(auth as any), signature: toText(join(b(0x30, rs.length), rs) as any), ...(user && { userHandle: toText(new TextEncoder().encode(user) as any) }) });
+    },
+  };
+}
+
+test('passkeys sign in, and only a real answer to our own question counts', async () => {
+  const sam = await signIn(SAM), mia = await signIn(MIA), userId = async (email: string) => (await env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first()).id;
+  const ask = async (cookie: string) => (await call('POST', '/api/me/passkeys/start', {}, { cookie })).body, add = (response: unknown, cookie?: string) => call('POST', '/api/me/passkeys', { response }, { cookie });
+  const key1 = await authenticator();
+  assert.equal((await call('POST', '/api/me/passkeys/start', {})).status, 401);
+  const options = await ask(sam);
+  assert.deepEqual([options.rp.id, options.user.name, options.authenticatorSelection.userVerification, options.authenticatorSelection.residentKey], ['jar.srnk1.eu', SAM, 'required', 'required']);
+  // Another person's question, a made-up one, another site, another site's key, no fingerprint or screen lock.
+  assert.equal((await add(await key1.create(options.challenge), mia)).status, 400);
+  assert.equal((await add(await key1.create(random(32)), sam)).status, 400);
+  assert.equal((await add(await key1.create((await ask(sam)).challenge, { origin: 'https://evil.example' }), sam)).status, 400);
+  assert.equal((await add(await key1.create((await ask(sam)).challenge, { origin: OLD_SITE }), sam)).status, 400);
+  assert.equal((await add(await (await authenticator('evil.example')).create((await ask(sam)).challenge), sam)).status, 400);
+  assert.equal((await add(await key1.create((await ask(sam)).challenge, { flags: 0x41 }), sam)).status, 400);
+  for (const junk of [undefined, null, 'x', {}, { id: 'a', response: {} }]) assert.equal((await add(junk, sam)).status, 400);
+  assert.equal(await count('passkeys'), 0);
+  const made = await key1.create(options.challenge);
+  assert.deepEqual([(await add(made, sam)).status, (await add(made, sam)).status], [201, 400]);
+  assert.deepEqual((await ask(sam)).excludeCredentials.map((k: any) => k.id), [key1.id]);
+
+  const start = async () => (await call('POST', '/api/auth/passkey/start', {})).body.challenge, enter = (response: unknown) => call('POST', '/api/auth/passkey', { response });
+  const answer = await key1.get(await start(), { user: await userId(SAM) }), ok = await enter(answer);
+  assert.deepEqual([ok.status, ok.body], [200, { email: SAM, id: key1.id, wrapped: null }]);
+  const cookie = ok.setCookie!.split(';')[0];
+  assert.match(ok.setCookie!, /^__Host-session=.*Secure; HttpOnly; SameSite=Lax/);
+  assert.equal((await call('GET', '/api/me', undefined, { cookie })).body.email, SAM);
+  const bad = [
+    answer, // used before
+    await key1.get(random(32)), await key1.get((await ask(sam)).challenge), // never asked, or asked for something else
+    await key1.get(await start(), { origin: 'https://evil.example' }), await key1.get(await start(), { flags: 1 }),
+    await key1.get(await start(), { user: await userId(MIA) }),
+    await (await authenticator()).get(await start()),
+    { ...await (await authenticator()).get(await start()), id: key1.id, rawId: key1.id },
+    undefined, null, {}, { id: key1.id }, { id: key1.id, rawId: key1.id, type: 'public-key', response: {} },
+  ];
+  for (const [i, r] of bad.entries()) { const res = await enter(r); assert.deepEqual([i, res.status, res.setCookie], [i, 400, null]); }
+  assert.equal((await enter(await key1.get(await start(), { count: 50 }))).status, 200);
+  assert.equal((await enter(await key1.get(await start(), { count: 20 }))).status, 400); // a copy of the key that lags behind
+  const slow = await key1.get(await start(), { count: 51 }); now += 6 * 60_000;
+  assert.equal((await enter(slow)).status, 400);
+  await worker.scheduled({} as any, env);
+  assert.equal(await count('challenges'), 0);
+
+  // Others can neither see, change nor remove it.
+  const w = { wrapped: 'W'.repeat(60) };
+  assert.equal((await call('PUT', `/api/me/passkeys/${key1.id}`, w, { cookie: mia })).status, 404);
+  await call('DELETE', `/api/me/passkeys/${key1.id}`, undefined, { cookie: mia });
+  assert.equal((await call('PUT', `/api/me/passkeys/${key1.id}`, w, { cookie })).status, 204);
+  assert.deepEqual((await call('GET', '/api/me', undefined, { cookie })).body.passkeys, [{ id: key1.id, at: T0, opens: true }]);
+  assert.deepEqual((await call('GET', '/api/me', undefined, { cookie: mia })).body.passkeys, []);
+  now = T0 + 61 * 60_000;
+  assert.equal((await call('POST', '/api/me/passkeys/start', {}, { cookie: mia })).status, 403);
+  const thief = (await enter(await key1.get(await start(), { count: 55 }))).setCookie!.split(';')[0];
+  assert.equal((await call('DELETE', `/api/me/passkeys/${key1.id}`, undefined, { cookie })).status, 204);
+  assert.equal((await call('GET', '/api/me', undefined, { cookie: thief })).body, null);
+  assert.equal((await call('GET', '/api/me', undefined, { cookie })).body.email, SAM);
+  assert.equal((await enter(await key1.get(await start(), { count: 60 }))).status, 400);
+
+  const again = (await call('POST', '/api/auth/request', { email: SAM })) && (await call('POST', '/api/auth/verify', { token: linkToken(), confirm: true })).setCookie!.split(';')[0];
+  for (let i = 0; i < 10; i++) assert.equal((await add(await (await authenticator()).create((await ask(again)).challenge), again)).status, 201);
+  assert.equal((await call('POST', '/api/me/passkeys/start', {}, { cookie: again })).status, 403);
+  await call('DELETE', '/api/me', undefined, { cookie: again });
+  assert.equal(await count('passkeys') + await count('challenges WHERE user_id IS NOT NULL'), 0);
+});
+
+test('a passkey opens the jars too, also after the password changed, and learns it again after a reset', async () => {
+  const { saved } = await import('../src/api.ts');
+  const sam = await signIn(SAM), jar = await make({ cookie: sam }), by = newKey();
+  await env.DB.prepare("INSERT INTO passkeys SELECT 'the-passkey', id, 'x', 0, NULL, 0 FROM users").run();
+  const wrapped = async () => (await env.DB.prepare('SELECT wrapped FROM passkeys').first('wrapped')) as string | null;
+  const passkeyIn = async (browser: string) => { now += 16 * 60_000; use2(browser, await signIn(SAM)); await usePasskey(SAM, 'the-passkey', by, await wrapped()); return syncVault(); };
+  let use2: any;
+  await browsers(async (use, wire) => {
+    use2 = use;
+    use('phone', sam);
+    saved.set(jar.id, { key, ownerToken: jar.ownerToken });
+    await usePasskey(SAM, 'the-passkey', by, null);
+    assert.equal((await syncVault()).status, 'none');
+    await setVaultPassword(SAM, PASS, 'new'); await syncVault();
+    assert.ok(await wrapped()); // taught as soon as there was something to open
+    assert.deepEqual((await passkeyIn('laptop')).held, [jar.id]);
+    await setVaultPassword(SAM, 'a brand new password', 'change');
+    assert.deepEqual((await passkeyIn('tablet')).held, [jar.id]);
+
+    // Reset by a browser that can't open the account: the passkey signs in, and asks for the password once.
+    use('reset', await signIn(SAM));
+    saved.set(jar.id, { key });
+    await setVaultPassword(SAM, 'third password here', 'forgot'); await syncVault();
+    assert.equal(await wrapped(), null); // the list no longer says it opens the jars
+    assert.equal((await passkeyIn('new phone')).status, 'locked');
+    await unlockVault(SAM, 'third password here');
+    assert.equal((await syncVault()).status, 'open');
+    assert.deepEqual((await passkeyIn('newer phone')).held, [jar.id]);
+    assert.ok(!(wire() + await wrapped()).includes(by));
+  });
+});
+
+test('two devices saving at once both get their jars in, long after signing in', async () => {
+  const { saved } = await import('../src/api.ts');
+  const sam = await signIn(SAM), one = await make({ cookie: sam }), two = await make({ cookie: sam });
+  await browsers(async (use) => {
+    use('phone', sam);
+    await setVaultPassword(SAM, PASS, 'new'); await syncVault();
+    now += 2 * 3_600_000;
+    saved.set(one.id, { key });
+    // The other device gets in between reading and saving.
+    const real = globalThis.fetch;
+    let raced = false;
+    globalThis.fetch = (async (path: string, init: any) => {
+      if (init.method === 'PUT' && !raced) { raced = true; await env.DB.prepare('UPDATE vaults SET version = version + 1').run(); }
+      return real(path, init);
+    }) as any;
+    assert.deepEqual((await syncVault()).held, [one.id]);
+    assert.ok(raced);
+    globalThis.fetch = real;
+    saved.set(two.id, { key });
+    assert.deepEqual((await syncVault()).held.sort(), [one.id, two.id].sort());
   });
 });
 

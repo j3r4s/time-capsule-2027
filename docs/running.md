@@ -11,6 +11,8 @@
 
 To use another domain, change `routes`, `SITE_URL` and `MAIL_FROM` in `wrangler.jsonc`, the addresses in `src/year.ts`, and the share image address in `index.html`. `YEAR` in these places is filled in by the server.
 
+Passkeys belong to one address. If the site moves to another one later, people have to add them again. Passwords and email links keep working.
+
 Protect the Cloudflare account with two-factor sign-in. Whoever gets into it can change the code people are served.
 
 ## Email
@@ -33,7 +35,7 @@ The site started at `2027.srnk1.eu`. Links to it lead to the same jar at `jar.sr
 
 - To stop locking new answers, set `TIME_LOCK` to `false` in `src/api.ts` and deploy. Answers locked earlier still open.
 - If drand stops working, each author's browser keeps the key to their own answers. A day after opening, it shares them with the group again without the lock, the next time the author visits. Answers from people who never come back, or lost their browser data and personal link, stay locked.
-- To undo a whole release, run `npx wrangler rollback`. It does not undo database changes.
+- To undo a whole release, run `npx wrangler rollback`. It does not undo database changes. Don't go back to a release from before passwords could sign in (January 1, 2027): it can't read accounts that have changed since, and tells people their password is wrong. Fix the problem and deploy again instead.
 
 ## Visitor numbers
 

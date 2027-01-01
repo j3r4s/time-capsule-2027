@@ -12,7 +12,7 @@ Write predictions about the year with your friends, seal them in a jar, and read
 2. Everyone answers on their own. Whoever made the jar lets each person in, up to 50 people.
 3. The jar closes on January 31. On opening day, the same link shows who wrote what.
 
-An account is optional. It emails you when someone asks to join your jar and when it opens, and with a jar password it opens your jars on your other devices.
+An account is optional. It emails you when someone asks to join your jar and when it opens, and with a password or passkey it opens your jars on your other devices.
 
 ## Who can read the answers
 
@@ -21,8 +21,8 @@ Until opening day, nobody. That includes whoever made the jar and whoever runs t
 - **Encrypted in the browser.** Group names, questions, names and answers are encrypted with AES-256-GCM before they are sent ([`src/crypto.ts`](src/crypto.ts)). The key is the part of the link after the `#`, which browsers never send to a server.
 - **Locked until the date.** Answers are also time-locked with [drand](https://drand.love), a public network run by independent organizations ([`src/timelock.ts`](src/timelock.ts)). Even someone with the link and a copy of the database can't open them early.
 - **A link isn't enough to get in.** It only lets someone ask to join. The server checks the owner's approval on every request.
-- **No passwords to steal.** Sign-in uses emailed links that work once. The database holds account holders' email addresses, but only hashes of sign-in links, sessions and tokens.
-- **The optional jar password never leaves the browser.** It encrypts the keys saved with an account ([`src/vault.ts`](src/vault.ts)), and nobody can reset it.
+- **Nothing stored that signs someone in.** You can sign in with an emailed link that works once, a password or a passkey. The database holds account holders' email addresses, but only hashes of links, sessions, tokens and password proofs, and the public half of passkeys.
+- **The password never leaves the browser.** The browser makes two separate values from it. One unlocks the keys saved with an account and stays there, and the other only proves the password to the server ([`src/vault.ts`](src/vault.ts)). Passkeys can unlock the same keys on devices that support it ([`src/passkey.ts`](src/passkey.ts)). Nobody can recover a forgotten password.
 
 What this can't protect against:
 
