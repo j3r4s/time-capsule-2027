@@ -12,6 +12,7 @@ import { moving } from './move.ts';
 import { closing, OLD_SITE, SENDER } from './year.ts';
 import { Jar } from './Jar.tsx';
 import { fold, HowItWorks, OpenNote, Paper, type Note } from './Paper.tsx';
+import { Lid } from './Lid.tsx';
 import { Privacy, Report, Terms } from './Legal.tsx';
 import '@fontsource/bagel-fat-one/latin.css';
 import '@fontsource/bagel-fat-one/latin-ext.css';
@@ -293,10 +294,10 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
   const key = saved.get(id).key ?? location.hash.slice(1);
   const entry = c.entries.find((e) => e.mine), owner = c.owner;
   const inside = c.entries.filter((e) => e.approved);
-  const slips = (entry && !entry.approved ? [entry] : inside).map((e) => ({ id: e.id, text: e.name, color: e.color }));
+  const slips = (entry && !entry.approved ? [entry] : inside).map((e) => ({ id: e.id, text: e.name, color: e.color, mark: e.mark }));
   const joining = !entry && !c.locked;
   // Built from the jar on every render, so a note that is open while the jar opens changes too.
-  const note = (e: Entry): Note => ({ id: e.id, name: e.name, color: e.color, answers: e.answers ? c.questions.map((question, i) => ({ question, answer: e.answers![i] })) : [{ question: c.title, answer: e.answers === null ? 'This note is damaged and can’t be read.' : c.opened ? 'Still unlocking' : `Locked until ${day(c.openAt)}` }] });
+  const note = (e: Entry): Note => ({ id: e.id, name: e.name, color: e.color, mark: e.mark, answers: e.answers ? c.questions.map((question, i) => ({ question, answer: e.answers![i] })) : [{ question: c.title, answer: e.answers === null ? 'This note is damaged and can’t be read.' : c.opened ? 'Still unlocking' : `Locked until ${day(c.openAt)}` }] });
   const picked = c.entries.find((e) => e.id === open);
   const unfolded = picked && <OpenNote note={note(picked)} onClose={() => setOpen('')} />;
   const people = `${inside.length} ${inside.length === 1 ? 'person' : 'people'}`;
@@ -304,7 +305,8 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
   const onSealed = async (p: { name: string; answer: string }, entryId: string) => {
     const synced = me ? sync().catch(() => {}) : undefined, fresh = await fetchJar(id);
     if (!calm()) {
-      flushSync(() => setFlying({ ...p, color: paperColor(fresh.entries.find((e) => e.id === entryId)?.color ?? 0) }));
+      const sealed = fresh.entries.find((e) => e.id === entryId);
+      flushSync(() => setFlying({ ...p, color: paperColor(sealed?.color ?? 0, sealed?.mark) }));
       window.scrollTo({ top: 0, behavior: 'smooth' });
       const fly = async () => {
         await fold(paper.current!).to({}, { duration: 0.15 });
@@ -334,12 +336,12 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
     return (
       <div className="jar-page">
         {unfolded}
-        <Jar slips={slips} closed={false} label="People in this jar" onOpen={setOpen} />
+        <Jar slips={slips} closed={false} mark={c.mark} label="People in this jar" onOpen={setOpen} />
         <div className="side">
           <h1>The jar is open</h1><p className="written lead">{c.title}</p>
           {c.stuck && <p className="lead" role="status">The answers are still unlocking. This normally takes a few seconds, and the page updates by itself.</p>}
           {c.questions.map((q, i) => (
-            <section key={i} className="reveal"><h2 className="written">{q}</h2><ul>{inside.map((e) => <li key={e.id} className={`slip-open ${paperColor(e.color)}`}><span className="hand">{e.answers ? e.answers[i] : e.answers === null ? 'This answer is damaged and can’t be read.' : 'Still locked'}</span><span>{e.name}</span></li>)}</ul></section>
+            <section key={i} className="reveal"><h2 className="written">{q}</h2><ul>{inside.map((e) => <li key={e.id} className={`slip-open ${paperColor(e.color, e.mark)}`}><span className="hand">{e.answers ? e.answers[i] : e.answers === null ? 'This answer is damaged and can’t be read.' : 'Still locked'}</span><span>{e.name}</span></li>)}</ul></section>
           ))}
           {owner && <Waiting c={c} reload={load} />}
         </div>
@@ -350,7 +352,7 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
     <div className={joining ? 'jar-page is-joining' : 'jar-page'}>
       {flying && <div className="flying"><Paper ref={paper} question={c.questions[0]} answer={flying.answer} name={flying.name} color={flying.color} /></div>}
       {unfolded}
-      <Jar slips={slips} closed={!joining} label="People in this jar" onOpen={setOpen} />
+      <Jar slips={slips} closed={!joining} mark={c.mark} label="People in this jar" onOpen={setOpen} />
       <div className="side">
         <h1 tabIndex={-1} className={justSealed ? undefined : 'written'}>{justSealed ? 'Your predictions are in' : c.title}</h1>
         {joining ? (
@@ -584,6 +586,47 @@ function ConfirmEmail({ me }: { me: Account }) {
   );
 }
 
+const OWN_PAPERS = ['Tied like the lid', 'Every color at once', 'Midnight', 'Paper crown'];
+
+// For whoever runs the site. Everyone else keeps the eight usual papers.
+function OwnPaper({ chosen, reload }: { chosen: number | null; reload: Reload }) {
+  const { busy, run, error } = useTask();
+  const [shown, setShown] = useState(chosen);
+  const now = useRef({ wanted: chosen, stored: chosen, saving: false });
+  // Stays usable while it saves, or the keyboard would lose its place. The last choice wins.
+  const pick = (paper: number | null) => {
+    const n = now.current;
+    setShown(paper);
+    n.wanted = paper;
+    if (n.saving) return;
+    n.saving = true;
+    void run(async () => {
+      try {
+        while (n.stored !== n.wanted) {
+          const next = n.wanted;
+          await api('PUT', '/owner/paper', { paper: next });
+          n.stored = next;
+          await reload(true);
+        }
+      } catch (err) { setShown(n.wanted = n.stored); throw err; } finally { n.saving = false; }
+    });
+  };
+  return (
+    <fieldset className="own-paper is-small" aria-busy={busy}>
+      <legend>Your special paper</legend>
+      <p>Everyone in a jar with you sees which paper is yours, and that you made this website. Jars you make get the lid that goes with it. A change shows in all your jars.</p>
+      {[null, ...OWN_PAPERS.keys()].map((mark) => (
+        <label key={mark}>
+          <input type="radio" name="own-paper" checked={shown === mark} onChange={() => pick(mark)} />
+          <span>{mark === null ? 'A different one in each jar' : OWN_PAPERS[mark]}</span>
+          {mark !== null && <><span className={`slip ${paperColor(mark + 3, mark)}`} aria-hidden="true">You</span><Lid mark={mark} className="own-lid" /></>}
+        </label>
+      ))}
+      {error}
+    </fieldset>
+  );
+}
+
 function AccountPage({ me, reload, vault, sync }: { reload: Reload } & VaultProps) {
   const [again, setAgain] = useState(false);
   useEffect(() => { if (me === null) seen('account'); }, [me]);
@@ -603,6 +646,7 @@ function AccountPage({ me, reload, vault, sync }: { reload: Reload } & VaultProp
       <div className="settings">
         <p>Signed in as {me.email}</p>
         {me.runsSite && <p><a href="/stats">Site statistics</a></p>}
+        {me.paper !== undefined && <OwnPaper chosen={me.paper} reload={reload} />}
         {vault?.status === 'open' && <Password {...ways} vault={vault} />}
         <Passkeys {...ways} />
         {me.confirmed ? <label className="check"><input type="checkbox" checked={me.remind} disabled={busy} onChange={(e) => { const remind = e.target.checked; void run(async () => { await api('PATCH', '/me', { remind }); await reload(); }); }} />Email me when someone asks to join my jars, and when they open</label> : <ConfirmEmail me={me} />}

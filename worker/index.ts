@@ -18,6 +18,8 @@ const LINK_TRIES = 30; // for someone who also holds a link we sent to the addre
 const FRESH = 60 * MIN; // how long after signing in someone may change how the account is signed in to
 const CHALLENGE_TTL = 5 * MIN, PASSKEYS = 10;
 const COOKIE = '__Host-session';
+// The special papers of whoever runs the site, drawn in src/style.css and src/Lid.tsx.
+const OWN_PAPERS = 4;
 const HEADERS = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-h3GYPBFE6Av6zUWOZYeC83lN95g5tnhsj1pyM3woz/c='; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
   'Strict-Transport-Security': 'max-age=31536000',
@@ -27,11 +29,12 @@ const HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 
-type Capsule = { id: string; data: string; owner_hash: string; user_id: string | null; lock_at: number; open_at: number };
-type Entry = { id: string; name: string; answers: string; released: string | null; token_hash: string; user_id: string | null; approved: number; color: number };
+type Capsule = { id: string; data: string; owner_hash: string; user_id: string | null; claimed: number; lock_at: number; open_at: number };
+type Entry = { id: string; name: string; answers: string; released: string | null; token_hash: string; user_id: string | null; claimed: number; approved: number; color: number };
 type Viewer = { user: User | null; hashes: string[] };
 type User = { id: string; email: string; remind: number; confirmed: number; session: string; expires_at: number };
 type Passkey = { id: string; user_id: string; public_key: string; counter: number; wrapped: string | null; created_at: number };
+type SiteOwner = { id: string; paper: number | null };
 type Json = Record<string, unknown>;
 type Result = { status?: number; data?: unknown; cookie?: string };
 
@@ -162,13 +165,16 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
   // answers go to approved people after opening. Everything here is still ciphertext.
   async function view(env: Env, c: Capsule, v: Viewer) {
     const now = clock(), opened = now >= c.open_at, owner = owns(v, c);
-    const { results } = await env.DB.prepare('SELECT * FROM entries WHERE capsule_id = ? ORDER BY created_at, rowid').bind(c.id).all<Entry>();
+    // Always asks for both, so the time it takes doesn't tell whether anyone here has an account.
+    const [{ results }, { results: [boss] }] = await env.DB.batch([env.DB.prepare('SELECT * FROM entries WHERE capsule_id = ? ORDER BY created_at, rowid').bind(c.id), siteOwner(env)]) as [D1Result<Entry>, D1Result<SiteOwner>];
     const member = owner || results.some((e) => e.approved && wrote(v, e));
+    // Found through the account, never through a name. Without a chosen paper, each jar always shows the same one.
+    const mark = (x: Capsule | Entry) => boss && x.user_id === boss.id && !x.claimed && { mark: boss.paper ?? [...c.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % OWN_PAPERS };
     return {
-      id: c.id, data: c.data, lockAt: c.lock_at, openAt: c.open_at, now, locked: now >= c.lock_at, opened, owner, member,
+      id: c.id, data: c.data, lockAt: c.lock_at, openAt: c.open_at, now, locked: now >= c.lock_at, opened, owner, member, ...mark(c),
       ...(opened && member && { beacon: await beacon(env, c.open_at) }),
       entries: results.filter((e) => owner || wrote(v, e) || (member && e.approved)).map((e) => ({
-        id: e.id, name: e.name, mine: wrote(v, e), approved: Boolean(e.approved), color: e.color,
+        id: e.id, name: e.name, mine: wrote(v, e), approved: Boolean(e.approved), color: e.color, ...mark(e),
         ...(opened && member && e.approved && { answers: e.answers, released: e.released }),
       })),
     };
@@ -310,7 +316,9 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
   }
 
   // The person who runs the site, signed in with the address in the OWNER_EMAIL secret. Without it, nobody.
-  const runsSite = (env: Env, user: User | null) => Boolean(user?.confirmed && env.OWNER_EMAIL && user.email === env.OWNER_EMAIL.trim().toLowerCase());
+  const ownerEmail = (env: Env) => env.OWNER_EMAIL?.trim().toLowerCase();
+  const runsSite = (env: Env, user: User | null) => Boolean(user?.confirmed && ownerEmail(env) && user.email === ownerEmail(env));
+  const siteOwner = (env: Env) => env.DB.prepare("SELECT id, paper FROM users WHERE email = ? AND email != '' AND confirmed = 1").bind(ownerEmail(env) ?? '');
 
   async function ownerOnly(req: Request, env: Env, url: URL, user: User | null): Promise<Result> {
     // Same answer as a page that does not exist.
@@ -325,6 +333,12 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         env.DB.prepare('SELECT open_at, count(*) AS jars FROM capsules GROUP BY open_at ORDER BY jars DESC, open_at LIMIT 12'),
       ]);
       return { data: { rows: rows.results, totals: totals.results[0], opening: opening.results } };
+    }
+    if (url.pathname === '/api/owner/paper' && req.method === 'PUT') {
+      const { paper } = await readJson(req);
+      if (paper !== null && !(Number.isInteger(paper) && (paper as number) >= 0 && (paper as number) < OWN_PAPERS)) throw new HttpError(400, 'Choose one of the papers.');
+      await env.DB.prepare('UPDATE users SET paper = ? WHERE id = ?').bind(paper, user!.id).run();
+      return { status: 204 };
     }
     const id = url.pathname.match(/^\/api\/owner\/jars\/([\w-]+)$/)?.[1];
     if (id && req.method === 'DELETE') {
@@ -346,7 +360,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         ORDER BY c.created_at DESC LIMIT 200`).bind(user.id).all<{ id: string; data: string; created_at: number; owner: number; people: number; waiting: number }>();
       const mine = (await env.DB.prepare('SELECT id, capsule_id FROM entries WHERE user_id = ?').bind(user.id).all<{ id: string; capsule_id: string }>()).results;
       const keys = (await env.DB.prepare('SELECT id, created_at, wrapped IS NOT NULL AS opens FROM passkeys WHERE user_id = ? ORDER BY created_at').bind(user.id).all<{ id: string; created_at: number; opens: number }>()).results;
-      return { data: { email: user.email, remind: Boolean(user.remind), confirmed: Boolean(user.confirmed), fresh: isFresh(user), passkeys: keys.map((k) => ({ id: k.id, at: k.created_at, opens: Boolean(k.opens) })), ...(runsSite(env, user) && { runsSite: true }), jars: results.map((j) => {
+      return { data: { email: user.email, remind: Boolean(user.remind), confirmed: Boolean(user.confirmed), fresh: isFresh(user), passkeys: keys.map((k) => ({ id: k.id, at: k.created_at, opens: Boolean(k.opens) })), ...(runsSite(env, user) && { runsSite: true, paper: (await siteOwner(env).first<SiteOwner>())?.paper ?? null }), jars: results.map((j) => {
         const owner = Boolean(j.owner);
         return { id: j.id, data: j.data, old: j.created_at < MOVED, owner, entries: mine.filter((e) => e.capsule_id === j.id).map((e) => e.id), ...(owner && { people: j.people, waiting: j.waiting }) };
       }) } };
@@ -417,10 +431,10 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       for (const j of jars as (Json | null)[]) {
         if (typeof j?.id !== 'string') continue;
         if (typeof j.ownerToken === 'string') {
-          saved += (await env.DB.prepare('UPDATE capsules SET user_id = ? WHERE id = ? AND owner_hash = ? AND user_id IS NULL').bind(user.id, j.id, await sha256(j.ownerToken)).run()).meta.changes;
+          saved += (await env.DB.prepare('UPDATE capsules SET user_id = ?, claimed = 1 WHERE id = ? AND owner_hash = ? AND user_id IS NULL').bind(user.id, j.id, await sha256(j.ownerToken)).run()).meta.changes;
         }
         if (typeof j.entryId === 'string' && typeof j.entryToken === 'string') {
-          saved += (await env.DB.prepare('UPDATE entries SET user_id = ? WHERE id = ? AND capsule_id = ? AND token_hash = ? AND user_id IS NULL').bind(user.id, j.entryId, j.id, await sha256(j.entryToken)).run()).meta.changes;
+          saved += (await env.DB.prepare('UPDATE entries SET user_id = ?, claimed = 1 WHERE id = ? AND capsule_id = ? AND token_hash = ? AND user_id IS NULL').bind(user.id, j.entryId, j.id, await sha256(j.entryToken)).run()).meta.changes;
         }
       }
       return { data: { saved } };

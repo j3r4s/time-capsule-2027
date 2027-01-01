@@ -2,11 +2,11 @@ import { isKey, newKey, random, seal, unseal } from './crypto.ts';
 import { lock, unlock } from './timelock.ts';
 import { opening, yearAt } from './year.ts';
 
-export type Entry = { id: string; name: string; mine: boolean; approved: boolean; color: number; answers?: string[] | null };
-type Status = { id: string; lockAt: number; openAt: number; now: number; locked: boolean; opened: boolean; owner: boolean; member: boolean };
+export type Entry = { id: string; name: string; mine: boolean; approved: boolean; color: number; mark?: number; answers?: string[] | null };
+type Status = { id: string; lockAt: number; openAt: number; now: number; locked: boolean; opened: boolean; owner: boolean; member: boolean; mark?: number };
 export type Capsule = Status & { title: string; questions: string[]; entries: Entry[]; stuck: boolean };
-type Sealed = Status & { data: string; beacon?: string | null; entries: { id: string; name: string; mine: boolean; approved: boolean; color: number; answers?: string; released?: string | null }[] };
-export type Account = { email: string; remind: boolean; confirmed: boolean; fresh: boolean; passkeys: { id: string; at: number; opens: boolean }[]; runsSite?: boolean; jars: { id: string; data: string; old: boolean; owner: boolean; entries: string[]; people?: number; waiting?: number }[] };
+type Sealed = Status & { data: string; beacon?: string | null; entries: { id: string; name: string; mine: boolean; approved: boolean; color: number; mark?: number; answers?: string; released?: string | null }[] };
+export type Account = { email: string; remind: boolean; confirmed: boolean; fresh: boolean; passkeys: { id: string; at: number; opens: boolean }[]; runsSite?: boolean; paper?: number | null; jars: { id: string; data: string; old: boolean; owner: boolean; entries: string[]; people?: number; waiting?: number }[] };
 // `spares` are keys to this account's own answers that were written on other devices, by entry id.
 export type Saved = { key?: string; ownerToken?: string; entryId?: string; entryToken?: string; recovery?: string; spares?: Record<string, string> };
 
@@ -145,5 +145,6 @@ export const YEAR = Number(globalThis.document?.documentElement.dataset.year) ||
 export const OPENING_DAY = day(opening(YEAR), 'UTC');
 export const COLORS = 8;
 // The server picks a color for each entry, so everyone in the group sees the same one.
-export const paperColor = (color: number) => `paper-${Math.abs(Math.trunc(Number(color) || 0)) % COLORS}`;
+// Whoever runs the site also has a special paper. The server says so, from the account, so typing their name is not enough.
+export const paperColor = (color: number, mark?: number) => `paper-${Math.abs(Math.trunc(Number(color) || 0)) % COLORS}${mark === undefined ? '' : ` own own-${mark}`}`;
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;

@@ -1,6 +1,7 @@
 import type { RefObject } from 'react';
 import { MIDDLE, type Motion } from './shake.ts';
 import { H, RIGHT, W } from './physics.ts';
+import { clothId } from './Lid.tsx';
 
 // A paper hand with a sleeve cut from the same cloth as the lid. It is drawn reaching in from the right, with 0,0 where it
 // touches the glass, and mirrored for the left. The thumb goes behind the glass and the fingers in front.
@@ -16,7 +17,7 @@ export function Thumb({ ref }: { ref: RefObject<SVGSVGElement | null> }) {
   );
 }
 
-export function Hand({ ref }: { ref: RefObject<SVGSVGElement | null> }) {
+export function Hand({ ref, mark }: { ref: RefObject<SVGSVGElement | null>; mark?: number }) {
   return (
     <svg className="jar-hand" ref={ref} viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
       <g className="hand-all">
@@ -30,7 +31,7 @@ export function Hand({ ref }: { ref: RefObject<SVGSVGElement | null> }) {
         ))}
         <g className="hand-arm">
           <rect className="hand-sleeve" x={WRIST + 22} y="-50" width="100" height="100" />
-          <path d="M116-56c8-6 14 3 22-2 7-5 13 3 21 0l6 116c-8-4-13 5-21 1-8-5-14 4-23-1-7-6 2-12-3-19-6-8 3-13-1-21-5-8 3-14-1-22-4-7 4-13 0-21-3-8 5-13 0-21z" fill="url(#gingham)" />
+          <path d="M116-56c8-6 14 3 22-2 7-5 13 3 21 0l6 116c-8-4-13 5-21 1-8-5-14 4-23-1-7-6 2-12-3-19-6-8 3-13-1-21-5-8 3-14-1-22-4-7 4-13 0-21-3-8 5-13 0-21z" fill={`url(#${clothId(mark)})`} />
           <path d="M159.5-53l5.5 106" fill="none" stroke="#ffd84a" strokeWidth="5" strokeLinecap="round" />
         </g>
       </g>

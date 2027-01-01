@@ -27,7 +27,7 @@ export function fold(paper: Element) {
     .to(q('.paper-top'), { rotateX: -176, duration: 0.45 }, '>-0.12');
 }
 
-export type Note = { id: string; name: string; color: number; answers: { question: string; answer: string }[]; date?: string };
+export type Note = { id: string; name: string; color: number; mark?: number; answers: { question: string; answer: string }[]; date?: string };
 
 // A slip taken out of the jar and unfolded.
 export function OpenNote({ note, onClose }: { note: Note; onClose: () => void }) {
@@ -47,7 +47,7 @@ export function OpenNote({ note, onClose }: { note: Note; onClose: () => void })
     <dialog className="note-open" ref={box} aria-label={`Note by ${note.name}`} onCancel={(e) => { e.preventDefault(); putBack(); }} onClose={onClose} data-lenis-prevent
       // Only a press that starts outside the paper closes it, not the end of a text selection.
       onPointerDown={(e) => { outside.current = e.target === box.current; }} onClick={(e) => { if (outside.current && e.target === box.current) putBack(); }}>
-      <Paper ref={paper} question={question} answer={answer} name={note.name} color={paperColor(note.color)}>Written by <b>{note.name}</b>{note.date && <><br />{note.date}</>}</Paper>
+      <Paper ref={paper} question={question} answer={answer} name={note.name} color={paperColor(note.color, note.mark)}>Written by <b>{note.name}</b>{note.mark !== undefined && <><br />Made this website</>}{note.date && <><br />{note.date}</>}</Paper>
       <div className="note-actions">
         <button type="button" className="quiet" onClick={putBack}>Put it back</button>
         {note.answers.length > 1 && <button type="button" className="quiet" onClick={() => setPage((page + 1) % note.answers.length)}>Next answer</button>}

@@ -63,7 +63,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .jar-hand { position: absolute; inset: 0; width: 320px; height: 400px; display: none; overflow: visible; pointer-events: none; }
 .hand-skin { fill: var(--skin); stroke: var(--skin-line); stroke-width: 2.5; } .hand-nail { fill: #fae3dd; } .hand-line { fill: none; stroke: var(--skin-line); stroke-width: 2.5; stroke-linecap: round; } .hand-sleeve { fill: var(--yellow); }
 .jar-glass, .jar-shine { position: absolute; inset: 0; width: 320px; height: 400px; pointer-events: none; }
-.jar-lid { position: absolute; left: 40px; top: -28px; width: 240px; height: 104px; pointer-events: none; }
+.jar-lid { position: absolute; left: 40px; top: -28px; width: 240px; height: 104px; pointer-events: none; overflow: visible; }
 /* The open lid stands behind the jar, so slips fall in front of it. */
 .jar-lid.is-off { z-index: -1; }
 .jar-slips { position: absolute; inset: 0; }
@@ -76,6 +76,53 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .paper-4 { --slip: #ffb47d; } .paper-5 { --slip: #cfbcff; } .paper-6 { --slip: #9fdcff; } .paper-7 { --slip: #d6ef7a; }
 .slip, .slip-open { background-color: var(--slip); }
 .jar-shake { margin-top: 12px; }
+
+/* The four special papers of whoever runs the site: 0 tied like the lid, 1 every color at once, 2 midnight, 3 paper crown.
+   They show on the folded slip, on the back of the paper while it folds, on the unfolded note and on the answers.
+   Sizes follow the handwriting, so they fit the small slips of a full jar too. */
+.slip-open.own { position: relative; }
+.own { --tie: var(--yellow); --bow: url(./papers/bow.svg); }
+/* Yellow doesn't show on these. */
+.own-0:is(.paper-0, .paper-1, .paper-4, .paper-7) { --tie: var(--ink); --bow: url(./papers/bow-ink.svg); }
+/* Lies on top of the other slips, so nothing hides what makes it special. */
+.slip.own { z-index: 1; }
+/* The two flaps cross a little when folded. This keeps the outer one whole. */
+.own .paper-top .paper-back { transform: rotateX(180deg) translateZ(14px); }
+.slip.own-0, .slip.own-3, .own-0 .paper-top .paper-back, .own-3 .paper-top .paper-back { overflow: visible; }
+.slip.own button { overflow: hidden; text-overflow: ellipsis; }
+:is(.slip, .slip-open).own-0::before, .own-0 .paper-top .paper-back::before { content: ""; position: absolute; left: -3px; top: -3px; bottom: -3px; width: calc(1.75em + 3px); background: url(./papers/cloth.svg) 0 0 / .82em; clip-path: polygon(6% 5%, 34% 0, 64% 5%, 100% 1%, 100% 99%, 62% 95%, 32% 100%, 4% 95%, 0 82%, 7% 64%, 0 46%, 7% 26%); }
+:is(.slip, .slip-open):is(.own-0, .own-2)::after, :is(.own-0, .own-2) .paper-top .paper-back::after { content: ""; position: absolute; left: calc(1.75em - .8em); top: -1px; bottom: -1px; width: 1.6em; background: var(--bow) 50% 45% / 1.6em no-repeat, linear-gradient(var(--tie), var(--tie)) 50% 0 / .2em 100% no-repeat; pointer-events: none; }
+.slip.own-0 { padding-left: 2.75em; }
+.slip-open.own-0 { padding-left: 3.1em; }
+:is(.own-0, .own-2) .paper-top .paper-back { padding: 0 2em 0 2.8em; }
+:is(.slip, .slip-open).own-1, .own-1 .paper-top .paper-back { background-image: url(./papers/quilt.svg); background-size: 100% 100%; }
+.own-1 { --slip: var(--paper); }
+.slip.own-1, .slip-open.own-1, .slip-open.own-1 .hand { font-weight: 650; }
+.own-2 { --slip: var(--ink); --edge: #c9d7ff; }
+:is(.slip, .slip-open, .paper).own-2, .own-2 .paper-back { color: #fff; }
+:is(.slip, .slip-open).own-2, .own-2 .paper-top .paper-back { background-image: url(./papers/confetti-left.svg), url(./papers/confetti-right.svg); background-position: 0 50%, 100% 50%; background-size: 1.3em, 1.3em; background-repeat: repeat-y; box-shadow: inset 0 0 0 1.5px var(--edge); }
+.slip.own-2 { padding-left: 2.75em; padding-right: 1.7em; }
+.slip-open.own-2 { padding-left: 2.9em; padding-right: 1.7em; }
+.is-tiny .slip.own-2 { font-size: 12px; font-weight: 650; }
+.slip.own-2 button:focus-visible { outline-color: var(--yellow); }
+.slip.own-3::before, .slip-open.own-3::before, .own-3 .paper-top::before, .own-3 .paper-top .paper-back::before { content: ""; position: absolute; z-index: 1; left: -.4em; top: -.8em; width: 2.1em; aspect-ratio: 44 / 34; background: url(./papers/crown.svg) 0 0 / 100% 100%; transform: rotate(-14deg); pointer-events: none; }
+.slip-open.own-3 { padding-left: 1.9em; }
+/* In the jar the paper leaves room for its crown, so the crown bumps into things too and never sticks out of the glass. */
+.slip.own-3 { padding: 1.45em .8em .45em 2.9em; background: linear-gradient(90deg, #0000 49.6%, #14286f26 50%, #0000 51.5%) 0 100% / 100% calc(100% - 1em) no-repeat, linear-gradient(var(--slip), var(--slip)) 0 100% / 100% calc(100% - 1em) no-repeat; }
+.slip.own-3::before { left: .1em; top: .1em; width: 2.6em; }
+/* Unfolded. These sit just in front of the top third, so they turn with it. */
+.own-0 .paper-top::before { content: ""; position: absolute; left: -5px; right: -5px; top: -4px; height: 30px; background: url(./papers/cloth.svg) 0 0 / 15px; transform: translateZ(1px); backface-visibility: hidden; clip-path: polygon(0 0, 100% 0, 100% 84%, 94% 100%, 88% 84%, 82% 100%, 76% 84%, 70% 100%, 64% 84%, 58% 100%, 52% 84%, 46% 100%, 40% 84%, 34% 100%, 28% 84%, 22% 100%, 16% 84%, 10% 100%, 4% 84%, 0 96%); }
+:is(.own-0, .own-2) .paper-top::after { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 38px; background: var(--bow) right 36px top 0 / 52px no-repeat, linear-gradient(var(--tie), var(--tie)) 0 12px / 100% 4px no-repeat; transform: translateZ(1px); backface-visibility: hidden; pointer-events: none; }
+.own-0 .paper-top::after { left: -5px; right: -5px; top: 5px; }
+:is(.own-0, .own-2) .paper-top .paper-front { padding-top: 46px; }
+.own-1 .paper-top .paper-front { padding-top: 34px; background: url(./papers/band.svg) 0 0 / 100% 18px no-repeat, var(--paper); }
+.own-1 .paper-low .paper-front { padding-bottom: 32px; background: url(./papers/band.svg) 0 100% / 100% 18px no-repeat, var(--paper); }
+.own-1 .paper-mid .paper-front { background: color-mix(in srgb, var(--paper) 97%, var(--ink)); }
+.own-2 .paper-mid .paper-front { background: #1a317f; box-shadow: inset 2px 0 var(--edge), inset -2px 0 var(--edge); }
+.own-2 .paper-top .paper-front { padding-right: 52px; background: url(./papers/confetti-top.svg) 100% 0 no-repeat, var(--slip); box-shadow: inset 2px 0 var(--edge), inset -2px 0 var(--edge), inset 0 2px var(--edge); }
+.own-2 .paper-low .paper-front { padding-right: 52px; padding-bottom: 28px; background: url(./papers/confetti-bottom.svg) 100% 100% no-repeat, var(--slip); box-shadow: inset 2px 0 var(--edge), inset -2px 0 var(--edge), inset 0 -2px var(--edge); }
+.own-3 .paper-top::before { left: 18px; top: -42px; width: 78px; transform: translateZ(1px) rotate(-7deg); backface-visibility: hidden; }
+.note-open:has(.own-3) { padding-top: 60px; }
 
 .how { width: min(100%, 1200px); margin: 0 auto; padding: 96px 24px 48px; }
 .how-paper { display: grid; place-items: center; }
@@ -182,6 +229,14 @@ textarea { resize: vertical; }
 .settings { margin-top: 36px; }
 .settings .controls { margin-top: 12px; border-color: #14286f24; }
 .check { display: flex; align-items: center; gap: 12px; margin: 16px 0 0; min-height: 44px; font-weight: 450; cursor: var(--point); }
+.own-paper { min-width: 0; margin: 32px 0 0; padding: 0; border: 0; }
+.own-paper legend { padding: 0; font: 400 1.5rem/1.12 "Bagel Fat One", sans-serif; }
+.own-paper p { margin: 10px 0 14px; }
+.own-paper label { display: grid; grid-template-columns: 20px 1fr auto 62px; align-items: center; gap: 0 14px; min-height: 68px; padding: 8px 12px; border-radius: 8px; cursor: var(--point); }
+.own-paper label:has(:checked) { background: #2450d314; }
+.own-paper input { width: 20px; height: 20px; margin: 0; accent-color: var(--wall); }
+.own-paper .slip { position: relative; opacity: 1; cursor: inherit; touch-action: auto; }
+.own-lid { width: 62px; height: auto; overflow: visible; }
 .check input { width: 20px; height: 20px; accent-color: var(--wall); }
 .prose h2 { font-size: 1.375rem; margin: 28px 0 8px; }
 .foot nav { display: flex; flex-wrap: wrap; gap: 4px 20px; }

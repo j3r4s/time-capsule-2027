@@ -36,7 +36,7 @@ before(async () => {
     AUTH_LIMIT: { limit: async () => { strict++; return { success: !limited }; } }, WRITE_LIMIT: limiter, STATS_LIMIT: limiter,
     ASSETS: { fetch: async () => new Response(readFileSync(new URL('../index.html', import.meta.url), 'utf8')) },
   };
-  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails', '0005_password_passkeys', '0006_confirmed'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('\n');
+  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails', '0005_password_passkeys', '0006_confirmed', '0007_owner_paper'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('\n');
   await env.DB.batch(sql.split(/;[ \t]*(?:\n|$)/).map((s) => s.trim()).filter(Boolean).map((s) => env.DB.prepare(s)));
 });
 after(() => proxy.dispose());
@@ -147,7 +147,7 @@ test('no one can join after the closing date or an early close, and floods of re
   assert.equal((await call('POST', `/api/capsules/${a.id}/lock`, undefined, { token: a.ownerToken })).body.locked, true);
   assert.equal((await join(a.id, 'Sam')).status, 403);
   const b = await make(), row = await entry(b.id, 'P');
-  const fill = (approved: number, n: number) => env.DB.batch(Array.from({ length: n }, (_, i) => env.DB.prepare('INSERT INTO entries VALUES (?,?,?,?,?,NULL,?,?,NULL,0)').bind(`${approved}-${i}`, b.id, row.name, row.answers, 'x', approved, now)));
+  const fill = (approved: number, n: number) => env.DB.batch(Array.from({ length: n }, (_, i) => env.DB.prepare('INSERT INTO entries (id, capsule_id, name, answers, token_hash, user_id, approved, created_at, released, color) VALUES (?,?,?,?,?,NULL,?,?,NULL,0)').bind(`${approved}-${i}`, b.id, row.name, row.answers, 'x', approved, now)));
   await fill(0, 100);
   assert.match((await join(b.id, 'Late')).body.error, /waiting/);
   assert.equal((await join(b.id, 'Owner', { token: b.ownerToken })).status, 201);
@@ -335,8 +335,8 @@ test('emails about join requests leave room for sign-in emails', async () => {
   const people = Array.from({ length: 18 }, (_, i) => `u${i}`), row = await entry('x', 'P');
   await env.DB.batch(people.flatMap((u) => [
     env.DB.prepare('INSERT INTO users (id, email, unsubscribe, created_at) VALUES (?, ?, ?, ?)').bind(u, `${u}@example.com`, u, T0),
-    env.DB.prepare("INSERT INTO capsules VALUES (?, 'x', 'x', ?, ?, ?, ?)").bind(u, u, LOCK, OPEN, T0),
-    env.DB.prepare('INSERT INTO entries VALUES (?,?,?,?,?,NULL,0,?,NULL,0)').bind(u, u, row.name, row.answers, 'x', T0),
+    env.DB.prepare("INSERT INTO capsules (id, data, owner_hash, user_id, lock_at, open_at, created_at) VALUES (?, 'x', 'x', ?, ?, ?, ?)").bind(u, u, LOCK, OPEN, T0),
+    env.DB.prepare('INSERT INTO entries (id, capsule_id, name, answers, token_hash, user_id, approved, created_at, released, color) VALUES (?,?,?,?,?,NULL,0,?,NULL,0)').bind(u, u, row.name, row.answers, 'x', T0),
   ]));
   for (let i = 1; i < 6; i++) { now = T0 + i * 600_000; await worker.scheduled({} as any, env); }
   assert.equal(new Set(mails.map((m) => m.to)).size, 15);
@@ -537,6 +537,64 @@ test('papers get random colors that spread out, and everyone sees the same ones'
   const starts = new Set<number>();
   for (let i = 0; i < 30; i++) { const j = await make(); await join(j.id, 'A', { token: j.ownerToken }); starts.add((await call('GET', `/api/capsules/${j.id}`, undefined, { token: j.ownerToken })).body.entries[0].color); }
   assert.ok(starts.size > 3, 'the first paper is random too');
+});
+
+test('only the account that runs the site gets the special paper and lid, and everyone sees the same one', async () => {
+  const boss = await signIn('boss@example.com'), sam = await signIn('sam@example.com');
+  const theirs = await make({ cookie: sam }), own = await make({ cookie: boss });
+  const body = await entry(theirs.id, 'Boss'), fake = await entry(theirs.id, 'Boss');
+  await call('POST', `/api/capsules/${theirs.id}/entries`, body, { cookie: boss });
+  await call('POST', `/api/capsules/${theirs.id}/entries`, { ...fake, mark: 2 }, { token: undefined });
+  const see = async (id: string, opts: Opts = {}) => (await call('GET', `/api/capsules/${id}`, undefined, opts)).body;
+  const choose = (paper: unknown, opts: Opts = { cookie: boss }) => call('PUT', '/api/owner/paper', { paper }, opts);
+
+  // Sam made the jar, so Sam sees both requests. The same name without the account gets an ordinary paper.
+  const seen = await see(theirs.id, { cookie: sam });
+  const real = seen.entries.find((e: any) => e.id === body.id), copy = seen.entries.find((e: any) => e.id === fake.id);
+  assert.ok(Number.isInteger(real.mark) && real.mark >= 0 && real.mark < 4);
+  assert.ok(!('mark' in copy) && !('mark' in seen), 'neither a borrowed name nor someone else\'s jar is special');
+  assert.ok(Number.isInteger((await see(own.id)).mark), 'the lid shows before joining');
+
+  // Nothing chosen: one paper per jar, always the same there, and not the same in all.
+  assert.equal((await call('GET', '/api/me', undefined, { cookie: boss })).body.paper, null);
+  assert.equal((await see(theirs.id, { cookie: boss })).entries[0].mark, real.mark);
+  const marks = new Set<number>();
+  for (let i = 0; i < 30; i++) marks.add((await see((await make({ cookie: boss })).id)).mark);
+  assert.equal(marks.size, 4);
+
+  // A choice counts everywhere at once.
+  for (const paper of [0, 1, 2, 3]) {
+    assert.equal((await choose(paper)).status, 204);
+    assert.equal((await see(theirs.id, { cookie: sam })).entries.find((e: any) => e.id === body.id).mark, paper);
+    assert.equal((await see(own.id)).mark, paper);
+    assert.equal((await call('GET', '/api/me', undefined, { cookie: boss })).body.paper, paper);
+  }
+  for (const bad of [4, -1, 1.5, '1', undefined, true, [1]]) assert.equal((await choose(bad)).status, 400);
+  for (const opts of [{}, { cookie: sam }]) assert.equal((await choose(1, opts)).status, 404);
+  assert.equal((await choose(1, { cookie: boss, origin: 'https://evil.example' })).status, 403);
+  assert.equal((await see(own.id)).mark, 3);
+  assert.equal((await choose(null)).status, 204);
+  assert.equal((await see(theirs.id, { cookie: sam })).entries.find((e: any) => e.id === body.id).mark, real.mark);
+  assert.ok(!('paper' in (await call('GET', '/api/me', undefined, { cookie: sam })).body));
+
+  // A personal link from someone else ends up in this account at the next sign-in. Their words must not look like the owner's.
+  const trap = await make(), words = (await join(trap.id, 'Boss', { token: trap.ownerToken })).body;
+  assert.equal((await call('POST', '/api/me/claim', { jars: [{ id: trap.id, ownerToken: trap.ownerToken, entryId: words.id, entryToken: words.entryToken }] }, { cookie: boss })).body.saved, 2);
+  const caught = await see(trap.id, { cookie: boss });
+  assert.ok(caught.owner && caught.entries[0].mine && !('mark' in caught) && !('mark' in caught.entries[0]));
+
+  // The release before this one claims without saying so. The database notices.
+  const older = await make();
+  await env.DB.prepare("UPDATE capsules SET user_id = (SELECT id FROM users WHERE email = 'boss@example.com') WHERE id = ?").bind(older.id).run();
+  assert.ok((await see(older.id, { cookie: boss })).owner && !('mark' in await see(older.id)));
+
+  // Without the address, or while it isn't confirmed, nobody is special.
+  await env.DB.prepare("UPDATE users SET confirmed = 0 WHERE email = 'boss@example.com'").run();
+  assert.ok(!('mark' in await see(own.id)));
+  await env.DB.prepare("UPDATE users SET confirmed = 1 WHERE email = 'boss@example.com'").run();
+  env.OWNER_EMAIL = undefined;
+  assert.ok(!('mark' in await see(own.id)));
+  env.OWNER_EMAIL = 'boss@example.com';
 });
 
 test('the color migration spreads existing papers and changes nothing else', async () => {

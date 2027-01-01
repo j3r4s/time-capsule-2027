@@ -4,16 +4,18 @@ import Matter from 'matter-js';
 import { calm, paperColor } from './api.ts';
 import { FLOOR, H, keepIn, LEFT, makeSlip, MOUTH, RIGHT, STEP, W, walls } from './physics.ts';
 import { Hand, moveHand, Thumb, type Reach } from './Hand.tsx';
+import { Lid } from './Lid.tsx';
 import { MIDDLE, push, shakeOnce, still, type Motion } from './shake.ts';
 
 // Real slips of paper in a real jar: DOM elements moved by Matter.js.
 // The idea of driving page elements with physics comes from Fancy Components' Gravity (MIT, danielpetho/fancy).
 const { Body, Composite, Constraint, Engine, Sleeping } = Matter;
 
-export type Slip = { id: string; text: string; color: number };
+// `mark` is there only on the paper, and on the jars, of whoever runs the site.
+export type Slip = { id: string; text: string; color: number; mark?: number };
 
 // With `onOpen`, tapping a slip opens it. Dragging one never does.
-export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: boolean; label: string; onOpen?: (id: string) => void }) {
+export function Jar({ slips, closed, mark, label, onOpen }: { slips: Slip[]; closed: boolean; mark?: number; label: string; onOpen?: (id: string) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const lid = useRef<SVGSVGElement>(null);
@@ -26,6 +28,7 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
   const grab = useRef<Matter.Constraint | null>(null);
   const press = useRef({ id: 0, x: 0, y: 0, moved: false });
   const expected = useRef<string[]>([]);
+  const marks = useRef(new Map<string, number | undefined>());
   expected.current = slips.map((s) => s.id);
 
   useLayoutEffect(() => {
@@ -143,17 +146,21 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
     s.bodies.forEach((body, id) => { if (!slips.some((x) => x.id === id)) { Composite.remove(s.engine.world, body); s.bodies.delete(id); } });
     let fresh = 0;
     for (const slip of slips) {
-      if (s.bodies.has(slip.id)) continue;
+      const old = s.bodies.get(slip.id);
+      if (old && marks.current.get(slip.id) === slip.mark) continue;
+      marks.current.set(slip.id, slip.mark);
       const el = stage.current!.querySelector<HTMLElement>(`[data-slip="${slip.id}"]`)!;
-      const n = fresh++;
-      const body = makeSlip(W / 2 + (Math.random() - 0.5) * 110, -20 - n * 46, el.offsetWidth, el.offsetHeight, (Math.random() - 0.5) * 0.8);
+      // Another special paper has another size. It changes where it lies.
+      if (old) { drop(); Composite.remove(s.engine.world, old); }
+      const n = old ? 0 : fresh++;
+      const body = old ? makeSlip(old.position.x, old.position.y, el.offsetWidth, el.offsetHeight, old.angle) : makeSlip(W / 2 + (Math.random() - 0.5) * 110, -20 - n * 46, el.offsetWidth, el.offsetHeight, (Math.random() - 0.5) * 0.8);
       s.bodies.set(slip.id, body);
       Composite.add(s.engine.world, body);
     }
     s.bodies.forEach((b) => Sleeping.set(b, false));
     s.wake();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, ready]);
+  }, [key, ready, slips.map((s) => s.mark).join()]);
 
   const point = (e: PointerEvent) => {
     const box = root.current!.getBoundingClientRect(), scale = box.width / W;
@@ -230,9 +237,9 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
         </svg>
         <ul className="jar-slips" aria-label={label}>
           {slips.map((s) => (
-            <li key={s.id} data-slip={s.id} className={`slip ${paperColor(s.color)}`} onPointerDown={(e) => pick(e, s.id)} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} onLostPointerCapture={drop}
+            <li key={s.id} data-slip={s.id} className={`slip ${paperColor(s.color, s.mark)}`} onPointerDown={(e) => pick(e, s.id)} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} onLostPointerCapture={drop}
               // detail is 0 for the keyboard and screen readers, which never drag.
-              onClick={(e) => { if (e.detail === 0 || !press.current.moved) onOpen?.(s.id); }}>{onOpen ? <button type="button">{s.text}</button> : s.text}</li>
+              onClick={(e) => { if (e.detail === 0 || !press.current.moved) onOpen?.(s.id); }}>{onOpen ? <button type="button" aria-label={s.mark === undefined ? undefined : `${s.text}, made this website`}>{s.text}</button> : s.text}</li>
           ))}
         </ul>
         <svg className="jar-shine" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
@@ -241,18 +248,8 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
           <path d="M280 300v30" stroke="#fff" strokeOpacity=".4" strokeWidth="6" strokeLinecap="round" />
           <path d="M60 52h200M60 62h200" stroke="#fff" strokeOpacity=".4" strokeWidth="2" />
         </svg>
-        <svg className="jar-lid is-off" ref={lid} viewBox="0 0 240 104" aria-hidden="true">
-          <defs>
-            <pattern id="gingham" width="20" height="20" patternUnits="userSpaceOnUse">
-              <path fill="#fff" d="M0 0h20v20H0z" /><path fill="#d5341f" fillOpacity=".6" d="M0 0h10v20H0z" /><path fill="#d5341f" fillOpacity=".6" d="M0 0h20v10H0z" />
-            </pattern>
-          </defs>
-          <path d="M34 20C40 6 60 4 120 4s80 2 86 16l5 34 25 34c-12 12-20 4-30 10-10 6-18-5-29 0-10 5-18-6-28 0-11 6-19-5-29 0-11 5-18-6-28 0-11 5-19-6-29 0-10 5-18-4-29-10L4 88l25-34z" fill="url(#gingham)" />
-          <path d="M29 54h182l5 7H24z" fill="#14286f" fillOpacity=".16" />
-          <path d="M28 54c50 8 134 8 184 0" fill="none" stroke="#ffd84a" strokeWidth="5" strokeLinecap="round" />
-          <path d="M120 60c-20-20-34-8-24 0 6 5 16 3 24 0 20-20 34-8 24 0-6 5-16 3-24 0l-12 24m12-24 14 22" fill="none" stroke="#ffd84a" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        <Hand ref={hand} />
+        <Lid ref={lid} mark={mark} className="jar-lid is-off" />
+        <Hand ref={hand} mark={mark} />
         </div>
       </div>
       {slips.length > 0 && <button type="button" className="quiet jar-shake" onClick={shake}>Shake the jar</button>}

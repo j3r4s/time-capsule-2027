@@ -48,6 +48,8 @@ Shows how often each step is reached, how often people leave there, errors, wher
 
 The same numbers are at `/stats` for whoever signs in with the address in the `OWNER_EMAIL` secret (`npx wrangler secret put OWNER_EMAIL`). That page can also delete a reported jar.
 
+The same account gets one of four special papers in every jar, and a matching lid on the jars it makes. They choose it at `/account`. The server marks these from the account, so nobody gets one by typing the same name. Papers and jars made while signed out stay ordinary, even after they are saved to the account: anyone can send a link that leads to that.
+
 ## Legal
 
 The public pages are in `src/Legal.tsx`. Internal records and what to do about reports, data requests and leaks are in [legal.md](legal.md).
