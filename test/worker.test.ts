@@ -628,6 +628,15 @@ test('a city is optional, only its owner can set it, and only the group can read
   assert.equal(await count('entries WHERE place IS NOT NULL'), 0);
 });
 
+test('deleting an account takes the city along and leaves the predictions', async () => {
+  const cookie = await signIn('sam@example.com'), { id } = await make(), sam = await entry(id, 'Sam'), mia = await entry(id, 'Mia');
+  await call('POST', `/api/capsules/${id}/entries`, sam, { cookie }); await call('POST', `/api/capsules/${id}/entries`, mia);
+  for (const e of [sam, mia]) assert.equal((await call('PUT', `/api/capsules/${id}/entries/${e.id}/place`, { place: await sealPlace(key, e.id, { city: 'Brno', at: [49.2, 16.6] }) }, { token: e.token })).status, 204);
+  assert.equal((await call('DELETE', '/api/me', undefined, { cookie })).status, 204);
+  assert.deepEqual((await env.DB.prepare('SELECT id FROM entries WHERE place IS NOT NULL').all()).results, [{ id: mia.id }]);
+  assert.equal(await count('entries'), 2);
+});
+
 test('the color migration spreads existing papers and changes nothing else', async () => {
   const sql = readFileSync(new URL('../migrations/0003_colors_vaults.sql', import.meta.url), 'utf8');
   const update = sql.match(/UPDATE entries[\s\S]*?;/)![0];

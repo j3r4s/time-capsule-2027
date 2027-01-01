@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import createGlobe from 'cobe';
 import gsap from 'gsap';
 import { calm, paperColor, type Entry } from './api.ts';
-import { drawTwine, fit, place, tie, type Spot, type View } from './twine.ts';
+import { drawTwine, middle, place, tie, type Spot, type View } from './twine.ts';
 
 type Person = Pick<Entry, 'id' | 'name' | 'color'> & { place: NonNullable<Entry['place']> };
-const SHOWN = 3;
+const SHOWN = 3, ZOOM = 1.25; // fills the round frame, and stays the same wherever people are
 
 // The group on a globe, tied together with string. Only people in the jar can see it.
 export default function Together({ people }: { people: Person[] }) {
@@ -13,28 +13,27 @@ export default function Together({ people }: { people: Person[] }) {
   const [width, setWidth] = useState(0);
   const groups = [...new Set(people.map((p) => p.place.city))].map((city) => { const who = people.filter((p) => p.place.city === city); return { city, who, at: who[0].place.at }; });
   const where = JSON.stringify(groups.map((g) => [g.city, g.at, g.who.map((w) => w.name + w.color)]));
-  const view = useRef<View>({ phi: 0, theta: 0, zoom: 1 }), redraw = useRef((_turned?: boolean) => {});
+  const view = useRef<View>({ phi: 0, theta: 0, zoom: ZOOM }), redraw = useRef((_turned?: boolean) => {});
   const drag = useRef<{ x: number; phi: number } | null>(null);
 
   // A new globe for a new set of places or a new size. Both are rare.
   useLayoutEffect(() => {
     const el = box.current!, spots = groups.map((g) => g.at as Spot), links = tie(spots), size = el.clientWidth, ratio = Math.min(devicePixelRatio, 2);
-    view.current = fit(spots, 2);
-    const { zoom } = view.current, tags = [...el.querySelectorAll<HTMLElement>('.tag')], string = { drawn: calm() ? 1 : 0 };
+    view.current = { ...middle(spots), zoom: ZOOM };
+    const tags = [...el.querySelectorAll<HTMLElement>('.tag')], string = { drawn: calm() ? 1 : 0 };
     const canvas = document.createElement('canvas');
     canvas.setAttribute('aria-hidden', 'true');
     el.insertBefore(canvas, el.firstChild);
     let globe: ReturnType<typeof createGlobe> | undefined;
     try {
       globe = createGlobe(canvas, {
-        devicePixelRatio: ratio, width: size * ratio, height: size * ratio, phi: view.current.phi, theta: view.current.theta, scale: zoom * 1.25,
-        shading: 0, dark: 0, diffuse: 1, mapSamples: Math.min(60_000, 14_000 * zoom ** 2), mapBrightness: 3, mapFade: zoom > 1.05 ? 0 : 0.25,
-        baseColor: [0.11, 0.24, 0.66], mapColor: zoom > 1.05 ? [0.4, 0.53, 0.93] : [0.66, 0.76, 1], glowColor: [0.14, 0.31, 0.83], markerColor: [1, 0.85, 0.29], markers: [],
+        devicePixelRatio: ratio, width: size * ratio, height: size * ratio, phi: view.current.phi, theta: view.current.theta, scale: ZOOM,
+        shading: 0, dark: 0, diffuse: 1, mapSamples: 14_000, mapBrightness: 3, mapFade: 0.25,
+        baseColor: [0.11, 0.24, 0.66], mapColor: [0.66, 0.76, 1], glowColor: [0.14, 0.31, 0.83], markerColor: [1, 0.85, 0.29], markers: [],
       });
     } catch { /* No WebGL: the names and the string still show. */ }
-    const shown = () => ({ ...view.current, zoom: zoom * 1.25 });
     // Each name sits above its pin if there is room. If not, it moves away from the crowd and hangs on a string of its own.
-    const pins = spots.map((at) => place(at, shown(), size)), taken: DOMRect[] = [];
+    const pins = spots.map((at) => place(at, view.current, size)), taken: DOMRect[] = [];
     const mid = { x: pins.reduce((sum, q) => sum + q.x, 0) / pins.length, y: pins.reduce((sum, q) => sum + q.y, 0) / pins.length };
     const hangs = tags.map((tag, i) => {
       const w = tag.offsetWidth, h = tag.offsetHeight, out = Math.atan2(pins[i].y - mid.y, pins[i].x - mid.x);
@@ -53,7 +52,7 @@ export default function Together({ people }: { people: Person[] }) {
     });
     const leads = svg.current!.querySelector('.lead')!;
     redraw.current = (turned = false) => {
-      const now = shown();
+      const now = view.current;
       if (turned) globe?.update({ phi: now.phi, theta: now.theta });
       let lines = '';
       drawTwine(svg.current!, links, groups.map((g) => ({ at: g.at as Spot, className: paperColor(g.who[0].color) })), now, size, string.drawn);
@@ -84,9 +83,10 @@ export default function Together({ people }: { people: Person[] }) {
   }, []);
 
   return (
-    <div className="together" ref={box}
+    <div className="together" ref={box} tabIndex={0} role="group" aria-label="Globe. Turn it with the left and right arrow keys."
+      onKeyDown={(e) => { const way = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0; if (way) { e.preventDefault(); view.current.phi += way * 0.2; redraw.current(true); } }}
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, phi: view.current.phi }; }}
-      onPointerMove={(e) => { if (drag.current) { view.current.phi = drag.current.phi + (e.clientX - drag.current.x) / (180 * view.current.zoom); redraw.current(true); } }}
+      onPointerMove={(e) => { if (drag.current) { view.current.phi = drag.current.phi + (e.clientX - drag.current.x) / 180; redraw.current(true); } }}
       onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
       <svg ref={svg} className="twine" aria-hidden="true"><path className="lead" /><path className="strand" /><path className="strand" /><g /></svg>
       {groups.map((g) => (

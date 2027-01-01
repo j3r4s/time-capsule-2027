@@ -18,14 +18,12 @@ function project([x, y, z]: Point, { phi, theta, zoom }: View, size: number) {
 }
 export const place = (at: Spot, view: View, size: number) => project(unit(at), view, size);
 
-// Where to look from so that everyone shows, and how close.
-export function fit(spots: Spot[], closest: number): View {
+// Where to look from so that the group shows. It never tilts so far that turning the globe can't bring someone to the front.
+export function middle(spots: Spot[]) {
   const sum = spots.map(unit).reduce((a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], [0, 0, 0]), long = Math.hypot(...sum);
   const mid: Point = long > 0.1 ? [sum[0] / long, sum[1] / long, sum[2] / long] : unit(spots[0]);
-  const center: Spot = [(Math.asin(mid[1]) * 180) / Math.PI, (Math.atan2(-mid[2], mid[0]) * 180) / Math.PI];
-  const widest = Math.max(...spots.map((s) => apart(center, s)));
-  const zoom = widest > 1 ? 1 : Math.min(closest, Math.max(1, 0.72 / Math.sin(Math.max(widest, 0.01))));
-  return { ...face(center), zoom };
+  const lats = spots.map((s) => s[0]), lat = Math.max(Math.max(...lats) - 80, Math.min(Math.min(...lats) + 80, (Math.asin(mid[1]) * 180) / Math.PI));
+  return face([lat, (Math.atan2(-mid[2], mid[0]) * 180) / Math.PI]);
 }
 // The shortest string that reaches everyone: each new place is tied to the nearest one already on it.
 export function tie(spots: Spot[]) {
@@ -55,6 +53,7 @@ function strand([from, to]: [Spot, Spot], view: View, size: number, drawn: numbe
   return path;
 }
 export function drawTwine(svg: SVGSVGElement, links: [Spot, Spot][], pins: { at: Spot; className: string }[], view: View, size: number, drawn = 1) {
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
   const d = links.map((l, i) => strand(l, view, size, Math.max(0, Math.min(1, drawn * links.length - i)))).join('');
   for (const line of svg.querySelectorAll('.strand')) line.setAttribute('d', d);
   const g = svg.querySelector('g')!;

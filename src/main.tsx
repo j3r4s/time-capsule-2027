@@ -21,7 +21,8 @@ import '@fontsource-variable/shantell-sans';
 import './style.css';
 
 const Globe = lazy(() => import('./Globe.tsx'));
-const Together = lazy(() => import('./Together.tsx'));
+// The jar must still work if the globe can't be loaded.
+const Together = lazy(() => import('./Together.tsx').catch(() => ({ default: (() => null) as unknown as typeof import('./Together.tsx').default })));
 const Stats = lazy(() => import('./Stats.tsx'));
 const STARTERS = ['Who moves away first?', 'Who gets a new job?', 'What are we all sick of?'];
 // Example notes for the home page: slip, question, prediction, who wrote it, when. Five of them fill the jar.
@@ -263,10 +264,13 @@ function Where({ c, reload }: { c: Capsule; reload: () => Promise<void> }) {
   const [typed, setTyped] = useState('');
   const [asking, setAsking] = useState(false);
   const { busy, run, error } = useTask();
+  const field = useRef<HTMLInputElement>(null), line = useRef<HTMLParagraphElement>(null), moved = useRef(false);
+  // The button that was pressed goes away, so the focus moves to what took its place.
+  useEffect(() => { if (moved.current) (field.current ?? line.current)?.focus(); moved.current = false; }, [asking, mine?.place?.city]);
   if (!mine && !people.length) return null;
   const save = (place: Place | null) => run(async () => {
     await api('PUT', `/capsules/${c.id}/entries/${mine!.id}/place`, { place: place && await sealPlace(saved.get(c.id).key!, mine!.id, place) }, tokens(c.id));
-    await reload(); setAsking(false); setTyped('');
+    moved.current = true; await reload(); setAsking(false); setTyped('');
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -280,12 +284,12 @@ function Where({ c, reload }: { c: Capsule; reload: () => Promise<void> }) {
     <section className="where">
       <h2>{people.length ? 'Where everyone is' : 'Tie your group together'}</h2>
       {people.length > 0 && <Suspense fallback={<div className="together" />}><Together people={people} /></Suspense>}
-      {mine?.place && !asking ? <p>You’re in {mine.place.city}. <button type="button" className="quiet" onClick={() => setAsking(true)}>Change it</button> <button type="button" className="quiet" disabled={busy} onClick={() => save(null)}>Take it off</button></p>
+      {mine?.place && !asking ? <p ref={line} tabIndex={-1}>You’re in {mine.place.city}. <button type="button" className="quiet" onClick={() => { moved.current = true; setAsking(true); }}>Change it</button> <button type="button" className="quiet" disabled={busy} onClick={() => save(null)}>Take it off</button></p>
         : mine && <form onSubmit={submit}>
           <label htmlFor="city">{people.length ? 'Your city' : 'Add your city, and a string ties you to everyone who adds theirs'}</label>
-          <div className="row"><input id="city" list="cities" value={typed} required maxLength={60} autoComplete="off" placeholder="Bratislava" onFocus={() => void import('./cities.ts').then((m) => setCities(m.CITIES.map((x) => x.full)))} onChange={(e) => setTyped(e.target.value)} /><button className="button" disabled={busy}>Add it</button></div>
+          <div className="row"><input ref={field} id="city" list="cities" value={typed} required maxLength={60} autoComplete="off" placeholder="Bratislava" onFocus={() => void import('./cities.ts').then((m) => setCities(m.CITIES.map((x) => x.full)))} onChange={(e) => setTyped(e.target.value)} /><button className="button" disabled={busy}>Add it</button></div>
           <datalist id="cities">{cities.map((x) => <option key={x} value={x} />)}</datalist>
-          <p className="small">Only people in this jar can see it.</p>
+          <p className="small">Only people in this jar can see it.{asking && <> <button type="button" className="quiet" onClick={() => { moved.current = true; setAsking(false); }}>Keep {mine.place?.city}</button></>}</p>
         </form>}
       {error}
     </section>

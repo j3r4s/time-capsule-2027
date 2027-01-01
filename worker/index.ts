@@ -378,6 +378,8 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         // Otherwise signing in and deleting the account over and over could use up everyone's sign-in emails.
         // Links to an address that was never confirmed belong to whoever reads its mail, so they are left alone.
         env.DB.prepare("UPDATE login_tokens SET email = '', expires_at = 0 WHERE email = ? AND ? = 1").bind(user.email, user.confirmed),
+        // Predictions stay with the group, but where someone lives goes with them.
+        env.DB.prepare('UPDATE entries SET place = NULL WHERE user_id = ?').bind(user.id),
         ...removeUser(env, user.id),
       ]);
       return { status: 204, cookie: signedOut };
