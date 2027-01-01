@@ -37,6 +37,7 @@ Resend's free plan sends 100 emails a day. Opening-day emails that hit the limit
 - Answers are also time-locked with [drand](https://drand.love) (`src/timelock.ts`), so even someone with a jar's link and the database cannot read them early. This holds as long as fewer than a threshold of drand's operators work together to publish values early.
 - The server gives out encrypted answers only after opening, and only to approved people.
 - Encryption cannot protect against the site serving changed code. Protect the Cloudflare account with two-factor sign-in.
+- An account can hold the keys to someone's jars (`src/vault.ts`), so they don't need a personal link. Owner and entry tokens are not in it, and signing out removes the keys it brought to that browser. The browser encrypts them with a key made from their jar password (PBKDF2, 600,000 rounds). The server stores only the result, and a forgotten password cannot be reset.
 - Only hashes of sign-in links, sessions, owner tokens and entry tokens are stored.
 
 ## If the time lock has to go

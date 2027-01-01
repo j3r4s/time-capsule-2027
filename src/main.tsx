@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import gsap from 'gsap';
 import Lenis from 'lenis';
-import { api, calm, claimSaved, day, fetchJar, paperColor, jarLink, OPENS, personalLink, readJar, saved, sealEntry, sealJar, tokens, type Account, type Capsule, type Entry } from './api.ts';
+import { api, calm, COLORS, claimSaved, day, fetchJar, paperColor, jarLink, NoKey, OPENS, personalLink, readJar, saved, sealEntry, sealJar, tokens, type Account, type Capsule, type Entry } from './api.ts';
+import { forgetVault, PASSWORD_MIN, setVaultPassword, syncVault, unlockVault, type Vault } from './vault.ts';
 import { failed, go, seen, watchExits } from './track.ts';
 import { newKey } from './crypto.ts';
 import { Jar } from './Jar.tsx';
@@ -33,7 +34,8 @@ const EXAMPLES = [
 ] as const;
 function pickExamples() {
   const left = EXAMPLES.map((e, i) => ({ id: `s${i}`, text: e[0], name: e[3], date: `December ${e[4]}, 2026`, answers: [{ question: e[1], answer: e[2] }] }));
-  return Array.from({ length: 5 }, () => left.splice(Math.floor(Math.random() * left.length), 1)[0]);
+  const colors = Array.from({ length: COLORS }, (_, i) => i), take = <T,>(from: T[]) => from.splice(Math.floor(Math.random() * from.length), 1)[0];
+  return Array.from({ length: 5 }, () => ({ ...take(left), color: take(colors) }));
 }
 const message = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong. Try again.');
 
@@ -246,18 +248,29 @@ function Waiting({ c, reload }: { c: Capsule; reload: () => Promise<void> }) {
   );
 }
 
-function JarPage({ id, me }: { id: string; me: Account | null | undefined }) {
+type VaultProps = { me: Account | null | undefined; vault: Vault | undefined; sync: () => Promise<Vault> };
+
+function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
   const [c, setC] = useState<Capsule | null>(null);
-  const [gone, setGone] = useState('');
+  const [gone, setGone] = useState<{ text: string; noKey: boolean }>();
   const [flying, setFlying] = useState<{ name: string; answer: string; color: string } | null>(null);
   const [justSealed, setJustSealed] = useState(false);
   const [open, setOpen] = useState('');
   const paper = useRef<HTMLDivElement>(null);
   const { busy, run, error } = useTask();
   const load = useCallback(async () => {
-    try { setC(await fetchJar(id)); } catch (err) { setGone(message(err)); seen('bad_link'); }
-  }, [id]);
+    try {
+      setC(await fetchJar(id).catch(async (err) => {
+        // Without a working key here or in the link, it may be saved with the account.
+        if (!(err instanceof NoKey) || !(await sync()).held.includes(id)) throw err;
+        return fetchJar(id);
+      }));
+    } catch (err) { setGone({ text: message(err), noKey: err instanceof NoKey }); seen('bad_link'); }
+  }, [id, sync]);
   useEffect(() => { void load(); }, [load]);
+  // Once the jar has opened here, its key goes to the account too, and so does the key to each new entry.
+  const shown = Boolean(c && me), mine = c?.entries.filter((e) => e.mine).map((e) => e.id).join();
+  useEffect(() => { if (shown) sync().catch(() => {}); }, [shown, mine, sync]);
   // Keeps requests and approvals fresh without a reload. A failed refresh keeps what is on screen.
   const live = Boolean(c && (c.stuck || !c.opened && (c.owner || c.entries.some((e) => e.mine && !e.approved))));
   useEffect(() => {
@@ -271,24 +284,24 @@ function JarPage({ id, me }: { id: string; me: Account | null | undefined }) {
   const place = !c ? '' : c.opened && c.member ? 'opened' : c.member && c.entries.some((e) => e.mine) ? 'member' : c.entries.length && !c.owner ? 'waiting' : c.locked && !c.owner ? 'not_member' : '';
   useEffect(() => { if (place) seen(place); }, [place]);
 
-  if (gone) return <section className="sheet"><h1>Can’t open this jar</h1><p>{gone}</p><a className="button" href="/new">Make a new jar</a></section>;
+  if (gone) return <section className="sheet"><h1>Can’t open this jar</h1><p>{gone.text}</p>{gone.noKey && me === null ? <a className="button" href="/account">Sign in</a> : gone.noKey && vault?.status === 'locked' && vault.jars.some((j) => j.id === id) ? <a className="button" href="/account">Enter your jar password</a> : <a className="button" href="/new">Make a new jar</a>}</section>;
   if (!c) return <p className="loading" role="status">Fetching the jar</p>;
 
   const key = saved.get(id).key ?? location.hash.slice(1);
   const entry = c.entries.find((e) => e.mine), owner = c.owner;
   const inside = c.entries.filter((e) => e.approved);
-  const slips = (entry && !entry.approved ? [entry] : inside).map((e) => ({ id: e.id, text: e.name }));
+  const slips = (entry && !entry.approved ? [entry] : inside).map((e) => ({ id: e.id, text: e.name, color: e.color }));
   const joining = !entry && !c.locked;
   // Built from the jar on every render, so a note that is open while the jar opens changes too.
-  const note = (e: Entry): Note => ({ id: e.id, name: e.name, answers: e.answers ? c.questions.map((question, i) => ({ question, answer: e.answers![i] })) : [{ question: c.title, answer: e.answers === null ? 'This note is damaged and can’t be read.' : c.opened ? 'Still unlocking' : `Locked until ${day(c.openAt)}` }] });
+  const note = (e: Entry): Note => ({ id: e.id, name: e.name, color: e.color, answers: e.answers ? c.questions.map((question, i) => ({ question, answer: e.answers![i] })) : [{ question: c.title, answer: e.answers === null ? 'This note is damaged and can’t be read.' : c.opened ? 'Still unlocking' : `Locked until ${day(c.openAt)}` }] });
   const picked = c.entries.find((e) => e.id === open);
   const unfolded = picked && <OpenNote note={note(picked)} onClose={() => setOpen('')} />;
   const people = `${inside.length} ${inside.length === 1 ? 'person' : 'people'}`;
 
   const onSealed = async (p: { name: string; answer: string }, entryId: string) => {
-    const fresh = await fetchJar(id);
+    const synced = me ? sync().catch(() => {}) : undefined, fresh = await fetchJar(id);
     if (!calm()) {
-      flushSync(() => setFlying({ ...p, color: paperColor(entryId) }));
+      flushSync(() => setFlying({ ...p, color: paperColor(fresh.entries.find((e) => e.id === entryId)?.color ?? 0) }));
       window.scrollTo({ top: 0, behavior: 'smooth' });
       const fly = async () => {
         await fold(paper.current!).to({}, { duration: 0.15 });
@@ -301,6 +314,7 @@ function JarPage({ id, me }: { id: string; me: Account | null | undefined }) {
       // Browsers pause animations in background tabs. The answers are already saved, so never wait long.
       await Promise.race([fly().catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
     } else window.scrollTo(0, 0);
+    await Promise.race([synced, new Promise((done) => setTimeout(done, 2000))]);
     setFlying(null); setJustSealed(true); setC(fresh);
     requestAnimationFrame(() => document.querySelector<HTMLElement>('.jar-page h1')?.focus({ preventScroll: true }));
   };
@@ -308,7 +322,7 @@ function JarPage({ id, me }: { id: string; me: Account | null | undefined }) {
   if (!c.member && !entry && c.locked) {
     return (
       <section className="sheet"><h1>{c.opened ? 'Are you in this jar?' : 'This jar is closed'}</h1>
-        <p>Only people who were let in can read it. If you were, open it in the browser you joined with, use your personal link, or sign in to the account you saved it to.</p>
+        <p>Only people who were let in can read it. If you were, open it in the browser you joined with, sign in to the account you saved it to, or use your personal link.</p>
         {me === null && <a className="button" href="/account">Sign in</a>}
       </section>
     );
@@ -322,7 +336,7 @@ function JarPage({ id, me }: { id: string; me: Account | null | undefined }) {
           <h1>The jar is open</h1><p className="written lead">{c.title}</p>
           {c.stuck && <p className="lead" role="status">The answers are still unlocking. This normally takes a few seconds, and the page updates by itself.</p>}
           {c.questions.map((q, i) => (
-            <section key={i} className="reveal"><h2 className="written">{q}</h2><ul>{inside.map((e) => <li key={e.id} className={`slip-open ${paperColor(e.id)}`}><span className="hand">{e.answers ? e.answers[i] : e.answers === null ? 'This answer is damaged and can’t be read.' : 'Still locked'}</span><span>{e.name}</span></li>)}</ul></section>
+            <section key={i} className="reveal"><h2 className="written">{q}</h2><ul>{inside.map((e) => <li key={e.id} className={`slip-open ${paperColor(e.color)}`}><span className="hand">{e.answers ? e.answers[i] : e.answers === null ? 'This answer is damaged and can’t be read.' : 'Still locked'}</span><span>{e.name}</span></li>)}</ul></section>
           ))}
           {owner && <Waiting c={c} reload={load} />}
         </div>
@@ -352,19 +366,15 @@ function JarPage({ id, me }: { id: string; me: Account | null | undefined }) {
             {owner && <Waiting c={c} reload={load} />}
             <p className="lead">{people} in the jar. It opens on {day(c.openAt)}.</p>
             <Countdown c={c} onOpen={load} />
-            {c.locked ? <p>Nobody new can join this jar. Keep the link, because you need it on opening day.</p> : <><h2>Get everyone else in</h2><p>They can add predictions until {day(c.lockAt)}. The key to your jar is in the link, so only send it to your group. {owner ? 'You let' : 'Whoever made the jar lets'} each person in.</p><CopyLink label="Your jar’s link" link={jarLink(id, key)} title={c.title} /></>}
+            {c.locked ? <p>Nobody new can join this jar.{!isKept(c, vault) && ' Keep the link, because you need it on opening day.'}</p> : <><h2>Get everyone else in</h2><p>They can add predictions until {day(c.lockAt)}. The key to your jar is in the link, so only send it to your group. {owner ? 'You let' : 'Whoever made the jar lets'} each person in.</p><CopyLink label="Your jar’s link" link={jarLink(id, key)} title={c.title} /></>}
           </>
         )}
         {(entry || owner) && !joining && (
-          <div className="note"><h2>Don’t get locked out</h2>
-            <p>Your personal link opens this jar as you on any device, which helps if you lose or change your phone. Save it somewhere private. We can’t make you a new one.</p>
-            <CopyLink label="Your personal link" link={personalLink(id)} />
-            {me === null && <p>To get an email when it opens, <a href="/account">save this jar to an account</a>.</p>}
-          </div>
+          <KeepJar c={c} me={me} vault={vault} sync={sync} />
         )}
         {(entry || owner) && (
           <div className="controls">
-            {entry && <Confirm label="Delete my predictions" ask="Delete your predictions for good?" busy={busy} onYes={() => run(async () => { await api('DELETE', `/capsules/${id}/entries/${entry.id}`, undefined, tokens(id)); saved.set(id, { entryId: undefined, entryToken: undefined, recovery: undefined }); setJustSealed(false); await load(); })} />}
+            {entry && <Confirm label="Delete my predictions" ask="Delete your predictions for good?" busy={busy} onYes={() => run(async () => { await api('DELETE', `/capsules/${id}/entries/${entry.id}`, undefined, tokens(id)); const s = saved.get(id); saved.set(id, { ...(s.entryId === entry.id && { entryId: undefined, entryToken: undefined, recovery: undefined }), spares: { ...s.spares, [entry.id]: undefined! } }); setJustSealed(false); await load(); })} />}
             {owner && !c.locked && inside.length > 0 && <Confirm label="Close the jar now" ask="Close it? No one can add after this." busy={busy} onYes={() => run(async () => { await api('POST', `/capsules/${id}/lock`, undefined, tokens(id)); await load(); })} />}
             {owner && <Confirm label="Delete this jar" ask="Delete everyone’s predictions for good?" busy={busy} onYes={() => run(async () => { await api('DELETE', `/capsules/${id}`, undefined, tokens(id)); saved.drop(id); go('/'); })} />}
             {error}
@@ -375,16 +385,91 @@ function JarPage({ id, me }: { id: string; me: Account | null | undefined }) {
   );
 }
 
-function JarRow({ jar }: { jar: Account['jars'][number] }) {
-  const [title, setTitle] = useState('');
-  useEffect(() => { const { key } = saved.get(jar.id); if (key) readJar(key, jar.data).then((j) => setTitle(j.title), () => {}); }, [jar]);
+// True once the account knows everything this browser can do with the jar.
+const inAccount = (c: Capsule, vault: Vault | undefined) => Boolean(vault?.jars.some((j) => j.id === c.id && (j.owner || !c.owner) && c.entries.every((e) => !e.mine || j.entries.includes(e.id))));
+const isKept = (c: Capsule, vault: Vault | undefined) => vault?.status === 'open' && vault.held.includes(c.id) && inAccount(c, vault);
+
+// A browser that knows someone only through their account has no tokens to put in a personal link.
+function hasTokens(c: { id: string; owner: boolean }, entries: string[]) {
+  const s = saved.get(c.id);
+  return (!c.owner || Boolean(s.ownerToken)) && (!entries.length || Boolean(s.entryToken && entries.includes(s.entryId!)));
+}
+
+// How to get back in on another device: through the account if it can open the jar, with a personal link if not.
+function KeepJar({ c, me, vault, sync }: { c: Capsule } & VaultProps) {
+  const { busy, run, error } = useTask();
+  if (me === undefined || (me && !vault)) return null;
+  if (me && isKept(c, vault)) return (
+    <div className="note"><h2>Saved to your account</h2>
+      <p>On another phone or computer, sign in as {me.email} and enter your jar password. You don’t need to keep a link for yourself.</p>
+    </div>
+  );
+  const status = me ? vault!.status : 'unknown', known = inAccount(c, vault);
   return (
-    <li>{title ? <a href={`/c/${jar.id}`}>{title}</a> : <span>This device doesn’t have the key. Open the link your group shared and the name will show up here.</span>}
+    <div className="note"><h2>Don’t get locked out</h2>
+      {status === 'unknown' ? null : known && status !== 'open' ? <>
+        <p>{status === 'locked' ? 'Enter your jar password once in this browser. Then your account opens this jar on any phone or computer, and you don’t need to keep a link for yourself.' : 'Choose a jar password, and your account opens this jar on any phone or computer. Then you don’t need to keep a link for yourself.'}</p>
+        <a className="button second" href="/account">{status === 'locked' ? 'Enter your jar password' : 'Choose a jar password'}</a>
+      </> : <>
+        <p>This jar isn’t saved to your account yet.</p>{error}
+        <button type="button" className="button second" disabled={busy} onClick={() => run(async () => {
+          await claimSaved(c.id);
+          if (!inAccount(c, await sync())) throw new Error('This jar belongs to another account. Sign in there, or keep the personal link below.');
+        })}>Save it to my account</button>
+      </>}
+      {hasTokens(c, c.entries.filter((e) => e.mine).map((e) => e.id)) ? <>
+        <p>{status === 'unknown' ? 'Your personal link opens this jar as you on any device, which helps if you lose or change your phone.' : 'Until then, your personal link opens this jar as you on any device.'} Save it somewhere private. We can’t make you a new one.</p>
+        <CopyLink label="Your personal link" link={personalLink(c.id)} />
+      </> : <p>This browser knows you only through your account, so it has no personal link for you. The device where you made or joined the jar has it.</p>}
+      {!me && <p>Or <a href="/account">save this jar to an account</a> and choose a jar password. Then you don’t need this link, and we email you when the jar opens.</p>}
+    </div>
+  );
+}
+
+function JarPassword({ me, vault, sync }: { me: Account; vault: Vault; sync: () => Promise<Vault> }) {
+  const [asking, setAsking] = useState<'' | 'change' | 'forgot'>('');
+  const [password, setPassword] = useState('');
+  const [show, setShow] = useState(false);
+  const { busy, run, error } = useTask();
+  const { status } = vault, unlocking = status === 'locked' && !asking;
+  const here = me.jars.filter((j) => saved.get(j.id).key).length, lost = me.jars.length - here;
+  // Starts with an empty field and no old error.
+  const turn = (to: typeof asking) => run(async () => { setAsking(to); setPassword(''); });
+  const missing = status === 'open' ? vault.jars.length - vault.held.length : lost;
+  const gap = missing > 0 && `${missing === me.jars.length ? (missing === 1 ? 'Your jar isn’t' : 'Your jars aren’t') : `${missing} of your jars ${missing === 1 ? 'isn’t' : 'aren’t'}`} included yet, because this browser doesn’t have the ${missing === 1 ? 'key' : 'keys'}. Enter your jar password on a device that opens ${missing === 1 ? 'it' : 'them'}, or open the ${missing === 1 ? 'link' : 'links'} here.`;
+  if (status === 'open' && !asking) return <p>{gap || 'Your jars open on any device where you sign in and enter your jar password.'} <button type="button" className="quiet" onClick={() => turn('change')}>Change the password</button></p>;
+  return (
+    <form className="jar-password" onSubmit={(e) => { e.preventDefault(); void run(async () => { await (unlocking ? unlockVault(me.email, password) : setVaultPassword(me.email, password, asking || 'new')); await sync(); setPassword(''); setAsking(''); }); }}>
+      <h2>{unlocking ? 'Enter your jar password' : status === 'none' ? 'Open your jars on any device' : 'Choose a new jar password'}</h2>
+      {unlocking ? <p>It unlocks your jars in this browser. You only need to do this once here.</p>
+        : asking === 'forgot' ? <p>{lost ? `This browser can open ${here} of your ${me.jars.length} jars. The other ${lost === 1 ? 'one' : lost} will need ${lost === 1 ? 'its' : 'their'} link again, so do this on a device that opens them all if you can.` : 'This browser can open all your jars, so you won’t lose any.'}</p>
+        : asking === 'change' ? <p>Your other devices will ask for the new password once.</p>
+        : <p>Choose a jar password. After that, signing in and entering it opens your jars on any phone or computer, and you don’t need to keep personal links.</p>}
+      {status === 'none' && gap && <p>{gap}</p>}
+      {/* Lets password managers save it under the right account. */}
+      <input className="sr" type="email" autoComplete="username" value={me.email} readOnly tabIndex={-1} aria-hidden="true" />
+      <label htmlFor="jar-password">Jar password</label>
+      <input id="jar-password" type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} required minLength={unlocking ? undefined : PASSWORD_MIN} maxLength={200} autoComplete={unlocking ? 'current-password' : 'new-password'} autoCapitalize="none" spellCheck={false} aria-describedby={unlocking ? undefined : 'jar-password-hint'} />
+      {!unlocking && <p className="hint" id="jar-password-hint">At least {PASSWORD_MIN} characters, and one you don’t use anywhere else. Let your phone or browser save it. We never see it, so we can’t reset it or read your jars.</p>}
+      <label className="check"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} />Show the password</label>
+      {error}
+      <button className="button" disabled={busy}>{busy ? 'One moment' : unlocking ? 'Unlock my jars' : 'Save the password'}</button>
+      {unlocking && <button type="button" className="quiet" onClick={() => turn('forgot')}>I forgot it</button>}
+      {asking && <button type="button" className="quiet" onClick={() => turn('')}>Go back</button>}
+    </form>
+  );
+}
+
+function JarRow({ jar, vault }: { jar: Account['jars'][number]; vault: Vault | undefined }) {
+  const [title, setTitle] = useState('');
+  useEffect(() => { const { key } = saved.get(jar.id); if (key) readJar(key, jar.data).then((j) => setTitle(j.title), () => {}); }, [jar, vault]);
+  return (
+    <li>{title ? <a href={`/c/${jar.id}`}>{title}</a> : <span className="no-key">{vault?.status === 'locked' ? 'Enter your jar password to open this jar.' : 'This device doesn’t have the key to this jar yet. Open the jar’s link here once, and its name will show up.'}</span>}
       {jar.owner && <span>{jar.waiting ? `${jar.waiting} waiting to join` : `${jar.people} in, made by you`}</span>}</li>
   );
 }
 
-function AccountPage({ me, reload }: { me: Account | null | undefined; reload: () => Promise<void> }) {
+function AccountPage({ me, reload, vault, sync }: { reload: () => Promise<void> } & VaultProps) {
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState('');
   useEffect(() => { if (me === null) seen('account'); }, [me]);
@@ -396,7 +481,7 @@ function AccountPage({ me, reload }: { me: Account | null | undefined; reload: (
     ) : (
       <form className="sheet" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('POST', '/auth/request', { email }); setSent(email.trim()); seen('login_asked'); }); }}>
         <h1>Sign in or create an account</h1>
-        <p>An account keeps your jars in one place and emails you when they open. We send you a sign-in link, so there’s no password to remember.</p>
+        <p>An account keeps your jars in one place and emails you when they open. You sign in with a link we email you. To open your jars on other devices too, choose a jar password once you’re in.</p>
         <label htmlFor="email">Your email</label>
         <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={254} autoComplete="email" />
         {error}
@@ -405,18 +490,23 @@ function AccountPage({ me, reload }: { me: Account | null | undefined; reload: (
       </form>
     );
   }
+  const stuck = me.jars.filter((j) => !hasTokens(j, j.entries)).length;
   return (
     <section className="sheet">
       <h1>My jars</h1>
-      {me.jars.length ? <ul className="jars">{me.jars.map((j) => <JarRow key={j.id} jar={j} />)}</ul> : <p>You don’t have any jars yet. Make one, or open a link a friend sent you.</p>}
-      <a className="button" href="/new">Make a jar</a>
+      {vault?.status === 'locked' && me.jars.length > 0 && <JarPassword me={me} vault={vault} sync={sync} />}
+      {me.jars.length ? <ul className="jars">{me.jars.map((j) => <JarRow key={j.id} jar={j} vault={vault} />)}</ul> : <p>You don’t have any jars yet. Make one, or open a link a friend sent you.</p>}
+      {vault?.status === 'none' && me.jars.length > 0 && <JarPassword me={me} vault={vault} sync={sync} />}
+      {vault?.status === 'unknown' && me.jars.length > 0 && <p role="status">We couldn’t check which jars open on your other devices. <button type="button" className="quiet" disabled={busy} onClick={() => run(async () => { await sync(); })}>Try again</button></p>}
+      <a className={vault?.status === 'open' || !me.jars.length ? 'button' : 'button second'} href="/new">Make a jar</a>
       <div className="settings">
         <p>Signed in as {me.email}</p>
         {me.runsSite && <p><a href="/stats">Site statistics</a></p>}
+        {vault?.status === 'open' && <JarPassword me={me} vault={vault} sync={sync} />}
         <label className="check"><input type="checkbox" checked={me.remind} disabled={busy} onChange={(e) => { const remind = e.target.checked; void run(async () => { await api('PATCH', '/me', { remind }); await reload(); }); }} />Email me when my jars open</label>
         <div className="controls">
-          <button type="button" className="quiet" disabled={busy} onClick={() => run(async () => { await api('POST', '/me/signout'); await reload(); })}>Sign out on all devices</button>
-          <Confirm label="Delete my account" ask="Delete your account? Your jars stay open to their groups." busy={busy} onYes={() => run(async () => { await api('DELETE', '/me'); await reload(); })} />
+          <button type="button" className="quiet" disabled={busy} onClick={() => run(async () => { const last = await sync().catch(() => undefined); await api('POST', '/me/signout'); forgetVault(last); await reload(); })}>Sign out on all devices</button>
+          <Confirm label="Delete my account" ask={stuck ? `Delete your account? You’ll lose ${stuck === 1 ? 'one jar' : `${stuck} jars`} for good, because this browser knows you there only through your account.` : 'Delete your account? Your jars stay open to their groups, and this browser still opens them.'} busy={busy} onYes={() => run(async () => { await api('DELETE', '/me'); forgetVault(); await reload(); })} />
         </div>
         {error}
       </div>
@@ -459,11 +549,18 @@ function App() {
   const [me, setMe] = useState<Account | null | undefined>(undefined);
   const reload = useCallback(async () => { try { setMe(await api<Account | null>('GET', '/me')); } catch { setMe(null); } }, []);
   useEffect(() => { void reload(); }, [reload]);
+  const [vault, setVault] = useState<Vault>();
+  // Offline or a hiccup: keep what is known, and the next page tries again.
+  const sync = useCallback(async () => {
+    try { const v = await syncVault(); setVault(v); return v; } catch (err) { setVault((v) => v ?? { status: 'unknown', jars: [], held: [] }); throw err; }
+  }, []);
   const path = location.pathname.replace(/(.)\/$/, '$1');
+  const onAccount = Boolean(me) && path === '/account';
+  useEffect(() => { if (onAccount) sync().catch(() => {}); }, [onAccount, sync]);
   const page = path === '/' ? <Home />
     : path === '/new' ? <NewJar />
-    : path.startsWith('/c/') ? <JarPage id={path.slice(3)} me={me} />
-    : path === '/account' ? <AccountPage me={me} reload={reload} />
+    : path.startsWith('/c/') ? <JarPage id={path.slice(3)} me={me} vault={vault} sync={sync} />
+    : path === '/account' ? <AccountPage me={me} reload={reload} vault={vault} sync={sync} />
     : path === '/signin' ? <SignIn />
     : path === '/unsubscribe' ? <Unsubscribe />
     : path === '/privacy' ? <Privacy />

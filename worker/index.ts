@@ -4,7 +4,8 @@ import { DEVICES, SOURCES, STEPS } from '../src/steps.ts';
 
 const MIN = 60_000, DAY = 86_400_000;
 // The server only sees ciphertext, so it can limit size but not content. Browsers check the content.
-const LIMITS = { data: 9_000, name: 400, answers: 14_000, people: 50, waiting: 100, body: 20_480 };
+const LIMITS = { data: 9_000, name: 400, answers: 14_000, people: 50, waiting: 100, body: 20_480, vault: 100_000, vaultBody: 102_400 };
+const COLORS = 8; // as many as src/style.css has papers
 const LAST_OPENING = Date.parse('2028-12-31T12:00:00Z');
 const LOGIN_TTL = 15 * MIN, SESSION_TTL = 30 * DAY;
 const LOGINS_PER_EMAIL = 3; // per LOGIN_TTL
@@ -20,7 +21,7 @@ const HEADERS = {
 };
 
 type Capsule = { id: string; data: string; owner_hash: string; user_id: string | null; lock_at: number; open_at: number };
-type Entry = { id: string; name: string; answers: string; released: string | null; token_hash: string; user_id: string | null; approved: number };
+type Entry = { id: string; name: string; answers: string; released: string | null; token_hash: string; user_id: string | null; approved: number; color: number };
 type Viewer = { user: User | null; hashes: string[] };
 type User = { id: string; email: string; remind: number };
 type Json = Record<string, unknown>;
@@ -62,7 +63,7 @@ function emailAddress(value: unknown) {
   return s;
 }
 
-async function readJson(req: Request): Promise<Json> {
+async function readJson(req: Request, max = LIMITS.body): Promise<Json> {
   if (!/^application\/json\b/.test(req.headers.get('content-type') ?? '')) throw new HttpError(415, 'Send JSON.');
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -71,7 +72,7 @@ async function readJson(req: Request): Promise<Json> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > LIMITS.body) { await reader.cancel(); throw new HttpError(413, 'That is too much text for one jar.'); }
+    if (size > max) { await reader.cancel(); throw new HttpError(413, 'That is too much text for one jar.'); }
     chunks.push(value);
   }
   try {
@@ -141,7 +142,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       id: c.id, data: c.data, lockAt: c.lock_at, openAt: c.open_at, now, locked: now >= c.lock_at, opened, owner, member,
       ...(opened && member && { beacon: await beacon(env, c.open_at) }),
       entries: results.filter((e) => owner || wrote(v, e) || (member && e.approved)).map((e) => ({
-        id: e.id, name: e.name, mine: wrote(v, e), approved: Boolean(e.approved),
+        id: e.id, name: e.name, mine: wrote(v, e), approved: Boolean(e.approved), color: e.color,
         ...(opened && member && e.approved && { answers: e.answers, released: e.released }),
       })),
     };
@@ -225,9 +226,10 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
           (SELECT count(*) FROM entries WHERE capsule_id = c.id AND approved = 0) AS waiting
         FROM capsules c WHERE c.user_id = ?1 OR EXISTS (SELECT 1 FROM entries e WHERE e.capsule_id = c.id AND e.user_id = ?1)
         ORDER BY c.created_at DESC LIMIT 200`).bind(user.id).all<{ id: string; data: string; owner: number; people: number; waiting: number }>();
+      const mine = (await env.DB.prepare('SELECT id, capsule_id FROM entries WHERE user_id = ?').bind(user.id).all<{ id: string; capsule_id: string }>()).results;
       return { data: { email: user.email, remind: Boolean(user.remind), ...(runsSite(env, user) && { runsSite: true }), jars: results.map((j) => {
         const owner = Boolean(j.owner);
-        return { id: j.id, data: j.data, owner, ...(owner && { people: j.people, waiting: j.waiting }) };
+        return { id: j.id, data: j.data, owner, entries: mine.filter((e) => e.capsule_id === j.id).map((e) => e.id), ...(owner && { people: j.people, waiting: j.waiting }) };
       }) } };
     }
     if (!user) throw new HttpError(401, 'You are signed out. Sign in and try again.');
@@ -242,6 +244,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         env.DB.prepare('UPDATE capsules SET user_id = NULL WHERE user_id = ?').bind(user.id),
         env.DB.prepare('UPDATE entries SET user_id = NULL WHERE user_id = ?').bind(user.id),
         env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+        env.DB.prepare('DELETE FROM vaults WHERE user_id = ?').bind(user.id),
         env.DB.prepare('DELETE FROM login_tokens WHERE email = ?').bind(user.email),
         env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
       ]);
@@ -251,6 +254,21 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       // Ends every session, so a lost phone is signed out too.
       await env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id).run();
       return { status: 204, cookie: signedOut };
+    }
+    // The keys to this person's jars, encrypted with a password the server never sees.
+    if (path === '/api/me/vault' && req.method === 'GET') {
+      return { data: await env.DB.prepare('SELECT salt, data, version FROM vaults WHERE user_id = ?').bind(user.id).first() };
+    }
+    if (path === '/api/me/vault' && req.method === 'PUT') {
+      const body = await readJson(req, LIMITS.vaultBody), data = sealed(body.data, LIMITS.vault), { salt, version } = body;
+      if (typeof salt !== 'string' || !/^[\w-]{22}$/.test(salt) || !Number.isSafeInteger(version)) throw new HttpError(400, 'Reload the page and try again.');
+      // The browser says whose keys these are, in case another account signed in from another tab meanwhile.
+      if (body.email !== user.email) throw new HttpError(409, 'You’re no longer signed in to this account here. Reload the page.');
+      // Saves only over the version the browser read, so two devices can't undo each other.
+      const { meta } = version === 0
+        ? await env.DB.prepare('INSERT INTO vaults (user_id, salt, data, version) VALUES (?, ?, ?, 1) ON CONFLICT DO NOTHING').bind(user.id, salt, data).run()
+        : await env.DB.prepare('UPDATE vaults SET salt = ?, data = ?, version = version + 1 WHERE user_id = ? AND version = ?').bind(salt, data, user.id, version).run();
+      return { data: { saved: meta.changes > 0 } };
     }
     if (path === '/api/me/claim' && req.method === 'POST') {
       const { jars } = await readJson(req);
@@ -293,13 +311,18 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     const { id, token } = body;
     if (typeof id !== 'string' || !/^[\w-]{12}$/.test(id) || typeof token !== 'string' || !/^[\w-]{43}$/.test(token)) throw new HttpError(400, 'Reload the page and try again.');
     const tokenHash = await sha256(token), now = clock(), approved = owns(v, c) ? 1 : 0;
+    // A random color among those this jar has used least, so a small group never ends up all one color.
+    const used = new Array<number>(COLORS).fill(0);
+    for (const r of (await env.DB.prepare('SELECT color, count(*) AS n FROM entries WHERE capsule_id = ? GROUP BY color').bind(c.id).all<{ color: number; n: number }>()).results) used[r.color] = r.n;
+    const free = used.flatMap((n, i) => (n === Math.min(...used) ? [i] : []));
+    const color = free[Math.floor(Math.random() * free.length)];
     // Checks the closing time and size in the same statement that writes. Requests have their own
     // limit, so strangers cannot use up the places of people who were let in.
-    const { meta } = await env.DB.prepare(`INSERT INTO entries (id, capsule_id, name, answers, token_hash, user_id, approved, created_at)
-      SELECT ?1, c.id, ?3, ?4, ?5, ?6, ?7, ?8 FROM capsules c
+    const { meta } = await env.DB.prepare(`INSERT INTO entries (id, capsule_id, name, answers, token_hash, user_id, approved, created_at, color)
+      SELECT ?1, c.id, ?3, ?4, ?5, ?6, ?7, ?8, ?10 FROM capsules c
       WHERE c.id = ?2 AND c.lock_at > ?8 AND (SELECT count(*) FROM entries WHERE capsule_id = c.id AND approved = ?7) < ?9
       ON CONFLICT DO NOTHING`)
-      .bind(id, c.id, name, answers, tokenHash, v.user?.id ?? null, approved, now, approved ? LIMITS.people : LIMITS.waiting).run();
+      .bind(id, c.id, name, answers, tokenHash, v.user?.id ?? null, approved, now, approved ? LIMITS.people : LIMITS.waiting, color).run();
     if (!meta.changes) {
       const same = await env.DB.prepare('SELECT approved FROM entries WHERE id = ? AND capsule_id = ? AND token_hash = ?').bind(id, c.id, tokenHash).first<{ approved: number }>();
       if (same) return { status: 201, data: { approved: Boolean(same.approved) } };

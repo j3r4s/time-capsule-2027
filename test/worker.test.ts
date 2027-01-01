@@ -6,6 +6,7 @@ import { createWorker } from '../worker/index.ts';
 
 import { newKey } from '../src/crypto.ts';
 import { readAnswers, readJar, sealEntry, sealJar } from '../src/api.ts';
+import { forgetVault, passwordKey, setVaultPassword, syncVault, unlockVault } from '../src/vault.ts';
 import { roundFor } from '../src/drand.ts';
 
 const SITE = 'https://2027.srnk1.eu', SECRET = 'Zanzibar-secret';
@@ -35,13 +36,13 @@ before(async () => {
     AUTH_LIMIT: limiter, WRITE_LIMIT: limiter, STATS_LIMIT: limiter,
     ASSETS: { fetch: async () => new Response('<title>What will 2027 do to your friends?</title>') },
   };
-  const sql = ['0001_init', '0002_encrypted'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('');
+  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('');
   await env.DB.batch(sql.split(';').map((s) => s.trim()).filter(Boolean).map((s) => env.DB.prepare(s)));
 });
 after(() => proxy.dispose());
 beforeEach(async () => {
   now = T0; mails = []; drandCalls = 0; drand = () => null; mailStatus = 200; limited = false; env.RESEND_API_KEY = 'test-key';
-  await env.DB.batch(['stats', 'beacons', 'reminders', 'entries', 'capsules', 'sessions', 'login_tokens', 'users'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.batch(['stats', 'beacons', 'reminders', 'entries', 'capsules', 'vaults', 'sessions', 'login_tokens', 'users'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 type Opts = { cookie?: string; token?: string; origin?: string };
@@ -146,7 +147,7 @@ test('no one can join after the closing date or an early close, and floods of re
   assert.equal((await call('POST', `/api/capsules/${a.id}/lock`, undefined, { token: a.ownerToken })).body.locked, true);
   assert.equal((await join(a.id, 'Sam')).status, 403);
   const b = await make(), row = await entry(b.id, 'P');
-  const fill = (approved: number, n: number) => env.DB.batch(Array.from({ length: n }, (_, i) => env.DB.prepare('INSERT INTO entries VALUES (?,?,?,?,?,NULL,?,?,NULL)').bind(`${approved}-${i}`, b.id, row.name, row.answers, 'x', approved, now)));
+  const fill = (approved: number, n: number) => env.DB.batch(Array.from({ length: n }, (_, i) => env.DB.prepare('INSERT INTO entries VALUES (?,?,?,?,?,NULL,?,?,NULL,0)').bind(`${approved}-${i}`, b.id, row.name, row.answers, 'x', approved, now)));
   await fill(0, 100);
   assert.match((await join(b.id, 'Late')).body.error, /waiting/);
   assert.equal((await join(b.id, 'Owner', { token: b.ownerToken })).status, 201);
@@ -243,7 +244,7 @@ test('jars made before signing in can be claimed only with their tokens, and onl
   const claim = { jars: [{ id: jar.id, ownerToken: jar.ownerToken, entryId: e.id, entryToken: e.entryToken }] };
   assert.equal((await call('POST', '/api/me/claim', claim, { cookie: sam })).body.saved, 2);
   assert.equal((await call('POST', '/api/me/claim', claim, { cookie: mia })).body.saved, 0);
-  assert.deepEqual((await call('GET', '/api/me', undefined, { cookie: sam })).body.jars, [{ id: jar.id, data: (await call('GET', `/api/capsules/${jar.id}`)).body.data, owner: true, people: 0, waiting: 1 }]);
+  assert.deepEqual((await call('GET', '/api/me', undefined, { cookie: sam })).body.jars, [{ id: jar.id, data: (await call('GET', `/api/capsules/${jar.id}`)).body.data, owner: true, entries: [e.id], people: 0, waiting: 1 }]);
 });
 
 test('deleting an account removes the email but keeps the group\'s jar', async () => {
@@ -319,6 +320,7 @@ test('the time lock holds against someone with the link and the whole database',
   assert.deepEqual(await readAnswers(key, 'j', 'Sam', due.body, signature), [SECRET]);
   await assert.rejects(readAnswers(key, 'j', 'Sam', due.body, await real(past - 30_000)));
   await assert.rejects(readAnswers(key, 'j', 'Mia', due.body, signature)); // answers cannot be moved to another name
+  assert.deepEqual(await readAnswers(key, 'j', 'Sam', due.body, signature, newKey()), [SECRET]); // a wrong spare key hides nothing
   // The author's own copy works without the network.
   assert.deepEqual(await readAnswers(key, 'j', 'Sam', early.body, null, early.recovery), [SECRET]);
 });
@@ -409,4 +411,259 @@ test('data is deleted when the privacy page says so, and not before', async () =
   now = OPEN + 31 * DAY; assert.deepEqual(await state(), [1, 1, 1]);
   now = OPEN + 364 * DAY; assert.deepEqual(await state(), [1, 1, 1]);
   now = OPEN + 366 * DAY; assert.deepEqual(await state(), [0, 0, 0]);
+});
+
+test('papers get random colors that spread out, and everyone sees the same ones', async () => {
+  const { id, ownerToken } = await make();
+  for (let i = 0; i < 9; i++) await join(id, `P${i}`, { token: ownerToken });
+  const colors = async () => (await call('GET', `/api/capsules/${id}`, undefined, { token: ownerToken })).body.entries.map((e: any) => e.color);
+  const first = await colors();
+  assert.equal(new Set(first.slice(0, 8)).size, 8);
+  assert.ok(first.every((c: number) => Number.isInteger(c) && c >= 0 && c < 8));
+  assert.deepEqual(await colors(), first);
+  const starts = new Set<number>();
+  for (let i = 0; i < 30; i++) { const j = await make(); await join(j.id, 'A', { token: j.ownerToken }); starts.add((await call('GET', `/api/capsules/${j.id}`, undefined, { token: j.ownerToken })).body.entries[0].color); }
+  assert.ok(starts.size > 3, 'the first paper is random too');
+});
+
+test('the color migration spreads existing papers and changes nothing else', async () => {
+  const sql = readFileSync(new URL('../migrations/0003_colors_vaults.sql', import.meta.url), 'utf8');
+  const update = sql.match(/UPDATE entries[\s\S]*?;/)![0];
+  const { id, ownerToken } = await make();
+  for (let i = 0; i < 5; i++) await join(id, `P${i}`, { token: ownerToken });
+  await env.DB.prepare('UPDATE entries SET color = 0').run();
+  const rows = async () => (await env.DB.prepare('SELECT * FROM entries ORDER BY id').all()).results as any[];
+  const before = await rows();
+  await env.DB.prepare(update).run();
+  const after = await rows();
+  assert.equal(new Set(after.map((r) => r.color)).size, 5);
+  assert.deepEqual(after.map((r) => ({ ...r, color: 0 })), before);
+});
+
+test('the account holds encrypted keys for its owner only, and devices cannot overwrite each other', async () => {
+  const sam = await signIn('sam@example.com'), mia = await signIn('mia@example.com');
+  const put = (body: unknown, cookie?: string, origin?: string) => call('PUT', '/api/me/vault', body, { cookie, origin });
+  const get = async (cookie: string) => (await call('GET', '/api/me/vault', undefined, { cookie })).body;
+  const v = (version: unknown, data = 'A'.repeat(60)) => ({ salt: 's'.repeat(22), data, version, email: 'sam@example.com' });
+  assert.equal((await put(v(0))).status, 401);
+  assert.equal((await call('GET', '/api/me/vault')).status, 401);
+  assert.equal((await put(v(0), sam, 'https://evil.example')).status, 403);
+  assert.equal(await get(sam), null);
+  assert.deepEqual((await put(v(1), sam)).body, { saved: false });
+  assert.deepEqual((await Promise.all([put(v(0), sam), put(v(0), sam)])).map((r) => r.body.saved).sort(), [false, true]);
+  assert.deepEqual((await put(v(1, 'B'.repeat(60)), sam)).body, { saved: true });
+  assert.deepEqual((await put(v(1, 'C'.repeat(60)), sam)).body, { saved: false });
+  assert.deepEqual(await get(sam), { salt: 's'.repeat(22), data: 'B'.repeat(60), version: 2 });
+  assert.equal(await get(mia), null);
+  assert.equal((await put(v(0), mia)).status, 409); // meant for another account
+  assert.equal((await put({ ...v(2), email: undefined }, sam)).status, 409);
+  for (const bad of [{ ...v(2), salt: 'x' }, { ...v(2), version: '2' }, { ...v(2), version: 1.5 }, v(2, 'readable text, not encrypted, but long enough to pass a length check')]) assert.equal((await put(bad, sam)).status, 400);
+  assert.equal((await put(v(2, 'A'.repeat(100_001)), sam)).status, 400);
+  assert.equal((await put(v(2, 'A'.repeat(110_000)), sam)).status, 413);
+  assert.equal((await call('DELETE', '/api/me', undefined, { cookie: sam })).status, 204);
+  assert.equal(await count('vaults'), 0);
+});
+
+// Browsers with their own storage and session, talking to the real server code.
+async function browsers(work: (use: (name: string, cookie?: string) => Map<string, string>, wire: () => string) => Promise<void>) {
+  const all = new Map<string, Map<string, string>>(), cookies = new Map<string, string | undefined>();
+  let name = '', wire = '';
+  const box = () => all.get(name)!;
+  const g = globalThis as any, realFetch = g.fetch, had = ['localStorage', 'location', 'history'].map((k) => [k, Object.getOwnPropertyDescriptor(g, k)] as const);
+  const storage = new Proxy({ getItem: (k: string) => box().get(k) ?? null, setItem: (k: string, v: string) => void box().set(k, v), removeItem: (k: string) => void box().delete(k) } as any, {
+    ownKeys: () => [...box().keys()], getOwnPropertyDescriptor: (_, k) => (box().has(k as string) ? { value: box().get(k as string), enumerable: true, configurable: true, writable: true } : undefined),
+  });
+  Object.defineProperty(g, 'localStorage', { value: storage, configurable: true, writable: true });
+  g.location = { hash: '', origin: SITE }; g.history = { replaceState: () => {} };
+  g.fetch = async (path: string, init: any) => { wire += init.body ?? ''; const cookie = init.credentials === 'omit' ? '' : cookies.get(name); return worker.fetch(new Request(SITE + path, { ...init, headers: { ...init.headers, origin: SITE, ...(cookie && { cookie }) } }), env); };
+  try {
+    await work((who, cookie) => { name = who; if (!all.has(who)) all.set(who, new Map()); cookies.set(who, cookie ?? cookies.get(who)); return box(); }, () => wire);
+  } finally { g.fetch = realFetch; for (const [k, d] of had) if (d) Object.defineProperty(g, k, d); else delete g[k]; }
+}
+const SAM = 'sam@example.com', MIA = 'mia@example.com', PASS = 'correct horse battery';
+
+test('a jar password opens every jar on a new device, and the server learns nothing', async () => {
+  const { saved, fetchJar } = await import('../src/api.ts');
+  const sam = await signIn(SAM), jar = await make({ cookie: sam }), mine = (await join(jar.id, 'Sam', { cookie: sam })).body;
+  const recovery = newKey();
+  await browsers(async (use, wire) => {
+    use('phone', sam);
+    saved.set(jar.id, { key, ownerToken: jar.ownerToken, entryId: mine.id, entryToken: mine.entryToken, recovery });
+    saved.set('not-mine', { key: newKey() });
+    const phone = saved.get(jar.id);
+    assert.equal((await syncVault()).status, 'none');
+    await setVaultPassword(SAM, PASS, 'new');
+    await setVaultPassword(SAM, PASS, 'new'); // the first answer got lost, so the same form was sent again
+    const state = await syncVault();
+    assert.deepEqual([state.status, state.held], ['open', [jar.id]]);
+    assert.deepEqual({ ...saved.get(jar.id), spares: undefined }, { ...phone, spares: undefined });
+
+    const box = use('laptop', sam);
+    assert.equal((await syncVault()).status, 'locked');
+    await assert.rejects(setVaultPassword(SAM, 'another password', 'new'), /already chose/);
+    await assert.rejects(setVaultPassword(SAM, 'another password', 'change'), /changed on another/);
+    await assert.rejects(unlockVault(SAM, 'correct horse batterz'), /isn’t your jar password/);
+    assert.equal(box.size, 0);
+    await unlockVault(SAM, PASS);
+    await syncVault();
+    // The key and the spare answer key arrive, the tokens do not, and the account alone makes this person the owner.
+    assert.deepEqual(saved.get(jar.id), { key, spares: { [mine.id]: recovery } });
+    assert.deepEqual(saved.get('not-mine'), {});
+    const seen = await fetchJar(jar.id);
+    assert.deepEqual([seen.owner, seen.member, seen.title, seen.entries[0].mine, seen.entries[0].name], [true, true, 'Crew-secret', true, 'Sam']);
+
+    // A jar made on the laptop reaches the phone without asking again.
+    const second = await make({ cookie: sam });
+    saved.set(second.id, { key, ownerToken: second.ownerToken });
+    await syncVault();
+    use('phone');
+    assert.equal((await syncVault()).held.length, 2);
+    assert.equal(saved.get(second.id).key, key);
+
+    // Changing the password locks the other device until it is entered there.
+    await setVaultPassword(SAM, 'a brand new password', 'change');
+    use('laptop');
+    assert.equal((await syncVault()).status, 'locked');
+    await assert.rejects(unlockVault(SAM, PASS));
+    await unlockVault(SAM, 'a brand new password');
+    assert.equal((await syncVault()).held.length, 2);
+
+    // Signing out takes away what the account brought, and keeps what was made there.
+    forgetVault(await syncVault());
+    assert.deepEqual([saved.get(jar.id), saved.get(second.id)], [{}, { key, ownerToken: second.ownerToken }]);
+    await setVaultPassword(SAM, 'third password here', 'forgot');
+    assert.deepEqual((await syncVault()).held, [second.id]);
+    // The phone still has everything and puts the lost jar back.
+    use('phone');
+    await unlockVault(SAM, 'third password here');
+    assert.equal((await syncVault()).held.length, 2);
+
+    // Reset elsewhere by a device that has nothing: signing out here must not remove the last copy.
+    use('laptop');
+    saved.drop(second.id);
+    await unlockVault(SAM, 'third password here'); await syncVault();
+    use('empty', sam);
+    await setVaultPassword(SAM, 'fourth password here', 'forgot');
+    use('laptop');
+    forgetVault(await syncVault());
+    assert.deepEqual([saved.get(jar.id).key, saved.get(second.id).key], [key, key]);
+    await unlockVault(SAM, 'fourth password here');
+    assert.equal((await syncVault()).held.length, 2);
+
+    // A password change whose answer is lost, with and without having been saved. Either way this browser keeps working.
+    const real = globalThis.fetch;
+    for (const arrives of [true, false]) {
+      (globalThis as any).fetch = async (path: string, init: any) => { if (init.method !== 'PUT') return real(path, init); if (arrives) await real(path, init); throw new TypeError('gone'); };
+      await assert.rejects(setVaultPassword(SAM, `fifth password ${arrives}`, 'change'), /No connection/);
+      globalThis.fetch = real;
+      assert.equal((await syncVault()).held.length, 2);
+      await setVaultPassword(SAM, 'sixth password here', 'change');
+      assert.equal((await syncVault()).held.length, 2);
+    }
+
+    use('stranger', await signIn(MIA));
+    assert.deepEqual(await syncVault(), { status: 'none', jars: [], held: [] });
+    const dump = JSON.stringify((await env.DB.prepare('SELECT * FROM vaults').all()).results) + wire();
+    for (const word of [PASS, key, recovery, jar.ownerToken, 'brand new']) assert.ok(!dump.includes(word), word);
+  });
+  const s = 'a'.repeat(22);
+  assert.equal(await passwordKey('ﬁ and é, twelve', s), await passwordKey('fi and e\u0301, twelve', s)); // the same letters typed on different keyboards
+  assert.notEqual(await passwordKey('password one', s), await passwordKey('password one', 'b'.repeat(22)));
+});
+
+test('two people sharing a browser never lose or gain each other\'s access', async () => {
+  const { saved, fetchJar } = await import('../src/api.ts');
+  const sam = await signIn(SAM), mia = await signIn(MIA);
+  // Sam owns the jar and wrote in it. Mia is a member.
+  const jar = await make({ cookie: sam }), his = (await join(jar.id, 'Sam', { cookie: sam })).body, hers = (await join(jar.id, 'Mia', { cookie: mia })).body;
+  const r1 = newKey(), r2 = newKey();
+  await browsers(async (use) => {
+    use('her phone', mia);
+    saved.set(jar.id, { key, entryId: hers.id, entryToken: hers.entryToken, recovery: r2 });
+    await setVaultPassword(MIA, PASS, 'new');
+    use('shared', sam);
+    const before = { key, ownerToken: jar.ownerToken, entryId: his.id, entryToken: his.entryToken, recovery: r1 };
+    saved.set(jar.id, before);
+    use('shared', mia);
+    await unlockVault(MIA, PASS); await syncVault();
+    assert.deepEqual(saved.get(jar.id), { ...before, spares: { [hers.id]: r2 } });
+    forgetVault(await syncVault());
+    assert.deepEqual(saved.get(jar.id), before);
+    // Even when her entry, and with it the jar, has left her account since.
+    const old = (await join(jar.id, 'Mia', { cookie: mia })).body;
+    use('her phone');
+    const phone = saved.get(jar.id);
+    saved.set(jar.id, { entryId: old.id, entryToken: old.entryToken, recovery: newKey() });
+    await syncVault();
+    saved.set(jar.id, { ...phone, spares: undefined });
+    const cafe = use('cafe', mia);
+    await unlockVault(MIA, PASS); await syncVault();
+    assert.equal(Object.keys(saved.get(jar.id).spares!).length, 2);
+    await call('DELETE', `/api/capsules/${jar.id}/entries/${old.id}`, undefined, { cookie: mia });
+    const state = await syncVault();
+    await env.DB.prepare('UPDATE entries SET user_id = NULL WHERE id = ?').bind(hers.id).run();
+    const gone = await syncVault();
+    assert.deepEqual([state.held, gone.jars], [[jar.id], []]);
+    forgetVault(gone);
+    assert.equal(cafe.size, 0);
+    await env.DB.prepare('UPDATE entries SET user_id = (SELECT id FROM users WHERE email = ?) WHERE id = ?').bind(MIA, hers.id).run();
+    use('her phone');
+    await syncVault();
+    assert.deepEqual(saved.get(jar.id), { key, entryId: hers.id, entryToken: hers.entryToken, recovery: r2, spares: saved.get(jar.id).spares });
+    assert.equal(saved.get(jar.id).spares![hers.id], r2);
+    assert.equal((await fetchJar(jar.id)).owner, false);
+
+    // A page left open from Sam's account cannot touch the vault of Mia, who signed in since.
+    use('shared', mia);
+    await assert.rejects(setVaultPassword(SAM, 'another password', 'forgot'), /no longer signed in/);
+    await assert.rejects(unlockVault(SAM, PASS), /no longer signed in/);
+    await unlockVault(MIA, PASS);
+  });
+});
+
+test('a new or broken personal link never harms what the account keeps', async () => {
+  const { saved, fetchJar } = await import('../src/api.ts');
+  const sam = await signIn(SAM), jar = await make({ cookie: sam }), one = (await join(jar.id, 'Sam', { cookie: sam })).body, r1 = newKey(), r2 = newKey();
+  await browsers(async (use) => {
+    use('laptop', sam);
+    saved.set(jar.id, { key, ownerToken: jar.ownerToken, entryId: one.id, entryToken: one.entryToken, recovery: r1 });
+    await setVaultPassword(SAM, PASS, 'new');
+    // Elsewhere the entry is replaced, and that device's personal link is opened here.
+    await call('DELETE', `/api/capsules/${jar.id}/entries/${one.id}`, undefined, { cookie: sam });
+    const two = (await join(jar.id, 'Sam', { cookie: sam })).body;
+    (globalThis as any).location.hash = `#${key}.${jar.ownerToken}.${two.id}.${two.entryToken}.${r2}`;
+    const real = history.replaceState; (globalThis as any).history.replaceState = () => { (globalThis as any).location.hash = ''; };
+    await fetchJar(jar.id);
+    await syncVault(); await syncVault();
+    const now = saved.get(jar.id);
+    assert.deepEqual([now.entryId, now.entryToken, now.recovery, now.spares![two.id]], [two.id, two.entryToken, r2, r2]);
+    // A cut-off link, and a wrong key left in storage.
+    (globalThis as any).location.hash = `#${key}.${jar.ownerToken.slice(0, 10)}`;
+    await fetchJar(jar.id);
+    await syncVault();
+    use('new phone', sam);
+    await unlockVault(SAM, PASS);
+    saved.set(jar.id, { key: newKey() });
+    assert.deepEqual((await syncVault()).held, [jar.id]);
+    assert.equal(saved.get(jar.id).key, key);
+    const c = await fetchJar(jar.id);
+    assert.deepEqual([c.owner, c.entries.filter((e) => e.mine).map((e) => e.id)], [true, [two.id]]);
+
+    // Without an account: a cut-off link changes nothing, and a good one still works like before.
+    const open = async (...parts: string[]) => { (globalThis as any).location.hash = `#${parts.join('.')}`; return fetchJar(jar.id); };
+    use('no account', '');
+    const good = await open(key, jar.ownerToken, two.id, two.entryToken, r2);
+    assert.deepEqual([good.owner, good.member], [true, true]);
+    const kept = { key, ownerToken: jar.ownerToken, entryId: two.id, entryToken: two.entryToken, recovery: r2 };
+    assert.deepEqual(saved.get(jar.id), kept);
+    for (const cut of [[key, jar.ownerToken.slice(0, 9)], [key, '', two.id, two.entryToken.slice(0, 20)], [key, jar.ownerToken, two.id], [key, jar.ownerToken, two.id, two.entryToken, r2.slice(0, 9)], [key]]) {
+      assert.equal((await open(...cut)).member, true);
+      assert.deepEqual(saved.get(jar.id), kept);
+    }
+    // Another entry's link with a damaged answer key never gets paired with the old one.
+    const three = (await join(jar.id, 'Leo', { token: jar.ownerToken })).body;
+    await open(key, '', three.id, three.entryToken, 'broken');
+    assert.deepEqual([saved.get(jar.id).entryId, saved.get(jar.id).recovery], [three.id, undefined]);
+    (globalThis as any).history.replaceState = real;
+  });
 });

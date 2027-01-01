@@ -8,18 +8,18 @@ import { FLOOR, H, keepIn, LEFT, makeSlip, MOUTH, RIGHT, STEP, W, walls } from '
 // The idea of driving page elements with physics comes from Fancy Components' Gravity (MIT, danielpetho/fancy).
 const { Body, Composite, Constraint, Engine, Sleeping } = Matter;
 
-export type Slip = { id: string; text: string };
+export type Slip = { id: string; text: string; color: number };
 
 // With `onOpen`, tapping a slip opens it. Dragging one never does.
 export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: boolean; label: string; onOpen?: (id: string) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const lid = useRef<SVGSVGElement>(null);
-  const sim = useRef<{ engine: Matter.Engine; bodies: Map<string, Matter.Body>; walls: Matter.Body[]; wake: () => void; closeLid: (() => void) | null } | null>(null);
+  const sim = useRef<{ engine: Matter.Engine; bodies: Map<string, Matter.Body>; walls: Matter.Body[]; shut: boolean; wake: () => void; closeLid: (() => void) | null } | null>(null);
   const grab = useRef<Matter.Constraint | null>(null);
   const press = useRef({ id: 0, x: 0, y: 0, moved: false });
-  const expected = useRef(slips.length);
-  expected.current = slips.length;
+  const expected = useRef<string[]>([]);
+  expected.current = slips.map((s) => s.id);
 
   useLayoutEffect(() => {
     const fit = () => stage.current!.style.setProperty('--fit', String(root.current!.clientWidth / W));
@@ -43,7 +43,7 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
     let waiting = 0;
     const tryLid = () => {
       const s = sim.current;
-      if (!s?.closeLid || bodies.size !== expected.current) return;
+      if (!s?.closeLid || bodies.size !== expected.current.length || !expected.current.every((id) => bodies.has(id))) return;
       if (++waiting < 400 && [...bodies.values()].some((b) => b.position.y < MOUTH + 14)) return;
       const close = s.closeLid;
       s.closeLid = null; waiting = 0;
@@ -65,16 +65,19 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
     };
     const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (visible) wake(); });
     observer.observe(root.current!);
-    sim.current = { engine, bodies, walls: [], wake, closeLid: null };
+    sim.current = { engine, bodies, walls: [], shut: false, wake, closeLid: null };
     return () => { cancelAnimationFrame(frame); observer.disconnect(); Engine.clear(engine); sim.current = null; };
   }, []);
 
-  // Before the slips effect, so the mouth is open when a new slip falls in.
+  const key = slips.map((s) => s.id).join();
+  // Before the slips effect, so the mouth is open when a new slip falls in. A closed jar opens for each new slip, then closes again.
   useEffect(() => {
-    const s = sim.current!, el = lid.current!, first = !s.walls.length;
+    const s = sim.current!, el = lid.current!, first = !s.walls.length, added = slips.some((x) => !s.bodies.has(x.id));
+    if (closed && s.shut && !added) return;
     const build = (shut: boolean) => {
       s.walls.forEach((w) => Composite.remove(s.engine.world, w));
       s.walls = walls(shut);
+      s.shut = shut;
       Composite.add(s.engine.world, s.walls);
       s.bodies.forEach((b) => { if (shut && b.position.y < MOUTH + 14) Body.setPosition(b, { x: W / 2, y: MOUTH + 14 }); Sleeping.set(b, false); });
       s.wake();
@@ -82,12 +85,14 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
     const away = { x: 74, y: -46, rotation: 15 }, on = { x: 0, y: 0, rotation: 0 };
     let tween: gsap.core.Tween | undefined;
     if (first) gsap.set(el, away);
-    if (first || !closed) build(false);
-    if (!closed) {
+    if (first || !closed || s.shut) build(false);
+    if (!closed || added) {
       el.classList.add('is-off');
       if (!first) tween = gsap.to(el, { ...away, duration: calm() ? 0 : 0.35, ease: 'power2.out' });
-    } else {
+    }
+    if (closed) {
       s.closeLid = () => {
+        tween?.kill();
         el.classList.remove('is-off');
         if (calm()) { gsap.set(el, on); build(true); return; }
         tween = gsap.to(el, { ...on, duration: 0.45, ease: 'power2.in', onComplete: () => build(true) });
@@ -95,13 +100,13 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
       s.wake();
     }
     return () => { s.closeLid = null; tween?.kill(); };
-  }, [closed]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [closed, key]);
 
   // Slips are measured, so wait for the handwriting font before giving them a body.
   const [ready, setReady] = useState(false);
   useEffect(() => { document.fonts.load('550 17px "Shantell Sans Variable"').finally(() => setReady(true)); }, []);
 
-  const key = slips.map((s) => s.id).join();
   useEffect(() => {
     if (!ready) return;
     const s = sim.current!;
@@ -164,7 +169,7 @@ export function Jar({ slips, closed, label, onOpen }: { slips: Slip[]; closed: b
         </svg>
         <ul className="jar-slips" aria-label={label}>
           {slips.map((s) => (
-            <li key={s.id} data-slip={s.id} className={`slip ${paperColor(s.id)}`} onPointerDown={(e) => pick(e, s.id)} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} onLostPointerCapture={drop}
+            <li key={s.id} data-slip={s.id} className={`slip ${paperColor(s.color)}`} onPointerDown={(e) => pick(e, s.id)} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} onLostPointerCapture={drop}
               // detail is 0 for the keyboard and screen readers, which never drag.
               onClick={(e) => { if (e.detail === 0 || !press.current.moved) onOpen?.(s.id); }}>{onOpen ? <button type="button">{s.text}</button> : s.text}</li>
           ))}

@@ -3,29 +3,31 @@ import { counting, seen, setCounting } from './track.ts';
 
 // Full name and address of the person who runs the site, from .env.local. EU law requires them in the privacy policy.
 const OPERATOR: string = import.meta.env.VITE_OPERATOR ?? '';
-const CONTACT: string = import.meta.env.VITE_CONTACT ?? 'you@example.com', UPDATED = 'December 31, 2026';
+const CONTACT: string = import.meta.env.VITE_CONTACT ?? 'you@example.com', UPDATED = 'December 31, 2026', PRIVACY_UPDATED = 'January 1, 2027';
 const who = OPERATOR ? `${OPERATOR}, a private person in Slovakia` : 'a private person in Slovakia';
 const Mail = () => <a href={`mailto:${CONTACT}`}>{CONTACT}</a>;
 
-function Page({ step, title, children }: { step: string; title: string; children: ReactNode }) {
+function Page({ step, title, updated = UPDATED, children }: { step: string; title: string; updated?: string; children: ReactNode }) {
   useEffect(() => seen(step), [step]);
-  return <article className="sheet prose"><h1>{title}</h1>{children}<p className="small">Last changed {UPDATED}.</p></article>;
+  return <article className="sheet prose"><h1>{title}</h1>{children}<p className="small">Last changed {updated}.</p></article>;
 }
 
 export function Privacy() {
   const [on, setOn] = useState(counting);
   return (
-    <Page step="privacy" title="Privacy">
+    <Page step="privacy" title="Privacy" updated={PRIVACY_UPDATED}>
       <p>The 2027 jar is run by {who}, who is responsible for your data. Write to <Mail /> about anything on this page.</p>
       <h2>What we can’t read</h2>
       <p>Your browser encrypts group names, questions, first names and answers before sending them. The key is the part of your jar’s link after the # sign, and browsers don’t send that part to us. If everyone in a group loses the link, we can’t open the jar for them.</p>
+      <p>If you choose a jar password, your account also keeps the keys to your jars. Your browser encrypts them with that password first, and we never get the password. We can’t read the keys or reset the password.</p>
       <h2>Who can read your answers, and when</h2>
       <p>Once the jar opens, the people its maker let in can read them. Before that nobody can, even with the link and a copy of our database. The answers are locked with drand, a public service run by about 20 organisations, which publishes the value that unlocks them on opening day.</p>
-      <p>If drand ever shut down, your browser and your personal link still have the key to your own answers. When you visit the jar a day or more after it should have opened, your browser shares your answers with the group again without that lock.</p>
+      <p>If drand ever shut down, your browser still has the key to your own answers, and so do your personal link and your account if you chose a jar password. When you visit the jar a day or more after it should have opened, your browser shares your answers with the group again without that lock.</p>
       <h2>What we store, and why</h2>
       <ul className="points">
         <li>Your jar and predictions, encrypted, with the dates it was made and opens and who was let in. We need this to run the jar you asked for (GDPR Article 6(1)(b)).</li>
         <li>Your email address, your jars and your email setting, if you make an account. We need this to sign you in and tell you when a jar opens (Article 6(1)(b)).</li>
+        <li>The keys to your jars, encrypted with your jar password, if you choose one. We need this to open your jars on your other devices (Article 6(1)(b)). They’re deleted with your account.</li>
         <li>Your internet address, for about a minute, when you change something. It stops one person from flooding the site. Error reports may be kept for up to 7 days and don’t name your jar. We have a legitimate interest in keeping the site safe and working (Article 6(1)(f)).</li>
         <li>Daily totals of how often each step is reached, where people leave, phone or computer, and which kind of site they came from. We have a legitimate interest in seeing what works (Article 6(1)(f)). The totals can’t be traced back to you.</li>
       </ul>
@@ -37,14 +39,14 @@ export function Privacy() {
       <h2>Who else handles it</h2>
       <p>Cloudflare hosts the site and sees your internet address when you visit. The database is stored in the European Union. Resend sends our emails, so it sees your address and the email we send you. Both are American companies that work for us under data processing contracts. They are certified under the EU-US Data Privacy Framework, and their contracts also include the EU’s standard clauses. Our server talks to drand for you, so drand doesn’t see you.</p>
       <h2>Cookies and storage</h2>
-      <p>If you sign in, one cookie keeps you signed in for 30 days. Your browser also stores the keys to your jars, and your choice about counting if you turn it off. The site needs these to do what you ask, so there is no cookie banner. Use a private window on a shared computer, and save your personal link before you close it.</p>
+      <p>If you sign in, one cookie keeps you signed in for 30 days. Your browser also stores the keys to your jars, and your choice about counting if you turn it off. The site needs these to do what you ask, so there is no cookie banner. Use a private window on a shared computer. Before you close it, save your personal link or check that the jar is saved to your account.</p>
       <h2>Your rights</h2>
       <p>You can ask for a copy of your data, have it corrected, deleted or moved elsewhere, ask us to limit how we use it, or object to anything we do because of a legitimate interest. You can delete predictions, a jar or your account yourself. For the rest, write to us and we’ll answer within a month. We can’t decrypt a jar, so we can only send you its contents in encrypted form.</p>
       <p>You can also complain to the data protection authority where you live. In Slovakia that is the <a href="https://dataprotection.gov.sk" rel="noreferrer">Úrad na ochranu osobných údajov</a>.</p>
       <h2>Age</h2>
       <p>You have to be at least 16 to use this site. If someone younger has, write to us and we’ll delete their data.</p>
       <h2>What can still go wrong</h2>
-      <p>Someone in your group could share what they read, and someone with access to your phone could open your jars. Your browser also runs the code this site sends, so you’re trusting us to send honest code. If your data ever leaks and that puts you at risk, we’ll tell you by email or on this site.</p>
+      <p>Someone in your group could share what they read, and someone with access to your phone could open your jars. If our database or your email account were broken into, someone could try to guess your jar password, so pick a long one you don’t use anywhere else. Your browser also runs the code this site sends, so you’re trusting us to send honest code. If your data ever leaks and that puts you at risk, we’ll tell you by email or on this site.</p>
     </Page>
   );
 }

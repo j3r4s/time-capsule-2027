@@ -1,25 +1,26 @@
 import { isKey, newKey, random, seal, unseal } from './crypto.ts';
 import { lock, unlock } from './timelock.ts';
 
-export type Entry = { id: string; name: string; mine: boolean; approved: boolean; answers?: string[] | null };
+export type Entry = { id: string; name: string; mine: boolean; approved: boolean; color: number; answers?: string[] | null };
 type Status = { id: string; lockAt: number; openAt: number; now: number; locked: boolean; opened: boolean; owner: boolean; member: boolean };
 export type Capsule = Status & { title: string; questions: string[]; entries: Entry[]; stuck: boolean };
-type Sealed = Status & { data: string; beacon?: string | null; entries: { id: string; name: string; mine: boolean; approved: boolean; answers?: string; released?: string | null }[] };
-export type Account = { email: string; remind: boolean; runsSite?: boolean; jars: { id: string; data: string; owner: boolean; people?: number; waiting?: number }[] };
-type Saved = { key?: string; ownerToken?: string; entryId?: string; entryToken?: string; recovery?: string };
+type Sealed = Status & { data: string; beacon?: string | null; entries: { id: string; name: string; mine: boolean; approved: boolean; color: number; answers?: string; released?: string | null }[] };
+export type Account = { email: string; remind: boolean; runsSite?: boolean; jars: { id: string; data: string; owner: boolean; entries: string[]; people?: number; waiting?: number }[] };
+// `spares` are keys to this account's own answers that were written on other devices, by entry id.
+export type Saved = { key?: string; ownerToken?: string; entryId?: string; entryToken?: string; recovery?: string; spares?: Record<string, string> };
 
-export async function api<T = null>(method: string, path: string, body?: unknown, token?: string, retries = 0): Promise<T> {
+export async function api<T = null>(method: string, path: string, body?: unknown, token?: string, retries = 0, credentials: RequestCredentials = 'same-origin'): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
-      method,
+      method, credentials,
       headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...(token && { Authorization: `Bearer ${token}` }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
     if (retries > 0) {
       await new Promise((done) => setTimeout(done, 1500));
-      return api(method, path, body, token, retries - 1);
+      return api(method, path, body, token, retries - 1, credentials);
     }
     throw new Error('No connection. Check your internet and try again.');
   }
@@ -40,8 +41,8 @@ export const saved = {
 };
 
 // Only the tokens go to the server. The key must never leave this browser.
-export async function claimSaved() {
-  const jars = saved.all().map(({ id, ownerToken, entryId, entryToken }) => ({ id, ownerToken, entryId, entryToken }));
+export async function claimSaved(only?: string) {
+  const jars = saved.all().filter((j) => !only || j.id === only).map(({ id, ownerToken, entryId, entryToken }) => ({ id, ownerToken, entryId, entryToken }));
   for (let i = 0; i < jars.length; i += 20) await api('POST', '/me/claim', { jars: jars.slice(i, i + 20) });
 }
 
@@ -76,12 +77,16 @@ export async function sealEntry(key: string, id: string, name: string, answers: 
   return { recovery, body: { id: random(9), token: random(32), name: await seal(key, `${id}/name`, who, 256), answers: await seal(key, `${id}/answers`, value, 1024) } };
 }
 class StillLocked extends Error {}
+export class NoKey extends Error {}
 export async function readAnswers(key: string, id: string, name: string, e: { answers: string; released?: string | null }, beacon?: string | null, recovery?: string): Promise<string[]> {
   type Inside = { name?: unknown; answers?: unknown; lock?: unknown; box?: unknown };
   let v = await (e.released ? unseal(key, `${id}/released`, e.released) : unseal(key, `${id}/answers`, e.answers)) as Inside;
   if (typeof v.lock === 'string' && typeof v.box === 'string') {
     if (!recovery && !beacon) throw new StillLocked();
-    v = await unseal(recovery ?? await unlock(v.lock, beacon!), `${id}/locked`, v.box) as Inside;
+    const { lock: shut, box } = v as { lock: string; box: string }, open = (k: string) => unseal(k, `${id}/locked`, box) as Promise<Inside>;
+    const late = async () => open(await unlock(shut, beacon!));
+    // A damaged spare key must not hide an answer that the lock service can open.
+    v = await (recovery ? open(recovery).catch((err) => { if (beacon) return late(); throw err; }) : late());
   }
   // The name is sealed with the answers, so the server cannot swap who said what.
   if (!Array.isArray(v.answers) || v.name !== name) throw new Error('Mismatch');
@@ -97,11 +102,15 @@ export async function fetchJar(id: string): Promise<Capsule> {
     if (jar || !isKey(k)) continue;
     try { jar = await readJar(k, raw.data); key = k; } catch { /* wrong or damaged key: try the next */ }
   }
-  if (!jar) throw new Error('This link is missing its key, the part after the # sign. Ask your group to send the whole link again. We don’t have a copy of the key.');
+  if (!jar) throw new NoKey('This link is missing its key, the part after the # sign. If you saved this jar to an account, sign in there and enter your jar password. If not, ask your group to send the whole link again.');
   // The date is sealed with the questions. A server that moved it could make people lock answers for too short a time.
   if (jar.openAt !== raw.openAt) throw new Error('The opening date doesn’t match the one this jar was made with. Don’t add anything, and tell the person who made it.');
-  const gained = key === linkKey && Boolean(ownerToken || entryToken);
-  saved.set(id, { key, ...(gained && ownerToken && { ownerToken }), ...(gained && entryId && entryToken && { entryId, entryToken, ...(isKey(recovery) && { recovery }) }) });
+  // A personal link can arrive cut off. Only tokens the server accepts on their own, without the account, may replace stored ones.
+  const gained = key === linkKey && Boolean(ownerToken || entryToken), now = saved.get(id);
+  const proof = gained ? await api<Sealed>('GET', `/capsules/${id}`, undefined, [ownerToken, entryToken].filter(Boolean).join(','), 2, 'omit') : undefined;
+  saved.set(id, { key, ...(proof?.owner && { ownerToken }), ...(proof?.entries.some((e) => e.mine && e.id === entryId) && {
+    entryId, entryToken, recovery: isKey(recovery) ? recovery : now.entryId === entryId ? now.recovery : undefined,
+  }) });
   // Leaves the group's link in the address bar, never the personal one.
   history.replaceState(null, '', `/c/${id}#${key}`);
   if (gained) return fetchJar(id);
@@ -110,7 +119,7 @@ export async function fetchJar(id: string): Promise<Capsule> {
   const entries = await Promise.all(raw.entries.map(async (e): Promise<Entry> => {
     const name = await unseal(key, `${id}/name`, e.name).then((n) => words(n, 30), () => null) ?? 'Unreadable name';
     if (!e.answers) return { ...e, name, answers: undefined };
-    const spare = e.mine && e.id === own.entryId ? own.recovery : undefined;
+    const spare = e.mine ? (e.id === own.entryId && own.recovery) || own.spares?.[e.id] : undefined;
     try {
       const answers = await readAnswers(key, id, name, { answers: e.answers, released: e.released }, raw.beacon, spare);
       // The lock service has been silent for a day after opening: share our own answers without the lock.
@@ -130,6 +139,7 @@ export async function fetchJar(id: string): Promise<Capsule> {
 
 export const day = (ms: number) => new Date(ms).toLocaleDateString('en', { month: 'long', day: 'numeric', year: 'numeric' });
 export const OPENS = Date.UTC(2027, 11, 31, 12);
-// Decided by the slip's id, so the folded paper and the slip in the jar always match.
-export const paperColor = (id: string) => `paper-${[...id].reduce((n, c) => n + c.charCodeAt(0), 0) % 4}`;
+export const COLORS = 8;
+// The server picks a color for each entry, so everyone in the group sees the same one.
+export const paperColor = (color: number) => `paper-${Math.abs(Math.trunc(Number(color) || 0)) % COLORS}`;
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;

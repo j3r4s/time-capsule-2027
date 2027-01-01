@@ -46,7 +46,7 @@ export const openMail = (url: string, unsubscribe: string) => layout({
   preview: 'Go and see who was right.',
   slips: ['2027', 'who was right?'],
   heading: 'Your jar is open',
-  body: ['You can now read what everyone in your group predicted.', 'If you’re on a new phone or computer, use the link your group shared. It has the key, and we don’t keep a copy.'],
+  body: ['You can now read what everyone in your group predicted.', 'On a new phone or computer, sign in and enter your jar password. If you never chose one, use the link your group shared, because it has the key.'],
   action: 'Read the predictions', url,
   note: 'You’re getting this because you saved the jar to your account.', unsubscribe,
 });
