@@ -35,7 +35,7 @@ The site started at `2027.srnk1.eu`. Links to it lead to the same jar at `jar.sr
 
 - To stop locking new answers, set `TIME_LOCK` to `false` in `src/api.ts` and deploy. Answers locked earlier still open.
 - If drand stops working, each author's browser keeps the key to their own answers. A day after opening, it shares them with the group again without the lock, the next time the author visits. Answers from people who never come back, or lost their browser data and personal link, stay locked.
-- To undo a whole release, run `npx wrangler rollback`. It does not undo database changes. Don't go back to a release from before passwords could sign in (January 1, 2027): it can't read accounts that have changed since, and tells people their password is wrong. Fix the problem and deploy again instead. The release right after that one doesn't know which addresses are confirmed, so it could email strangers and would treat an unconfirmed account with the owner's address as the owner's. Before going back to it, remove accounts where `confirmed` is 0.
+- To undo a whole release, run `npx wrangler rollback`. It does not undo database changes. Don't go back to a release from before passwords could sign in (January 1, 2027): it can't read accounts that have changed since, and tells people their password is wrong. Fix the problem and deploy again instead. The release right after that one doesn't know which addresses are confirmed, so it could email strangers and would treat an unconfirmed account with the owner's address as the owner's. Before going back to it, remove accounts where `confirmed` is 0. Commit `7315ecc` doesn't know that the special paper can be off: if `paper` is -1, going back to it shows "Made this website" on those notes again.
 
 ## Visitor numbers
 
@@ -48,7 +48,7 @@ Shows how often each step is reached, how often people leave there, errors, wher
 
 The same numbers are at `/stats` for whoever signs in with the address in the `OWNER_EMAIL` secret (`npx wrangler secret put OWNER_EMAIL`). That page can also delete a reported jar.
 
-The same account gets one of four special papers in every jar, and a matching lid on the jars it makes. They choose it at `/account`. The server marks these from the account, so nobody gets one by typing the same name. Papers and jars made while signed out stay ordinary, even after they are saved to the account: anyone can send a link that leads to that.
+The same account gets one of four special papers in every jar, and a matching lid on the jars it makes. They choose it at `/account`, or turn it off there. The server marks these from the account, so nobody gets one by typing the same name. Papers and jars made while signed out stay ordinary, even after they are saved to the account: anyone can send a link that leads to that.
 
 ## Legal
 

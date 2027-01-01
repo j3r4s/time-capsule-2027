@@ -19,7 +19,7 @@ const FRESH = 60 * MIN; // how long after signing in someone may change how the 
 const CHALLENGE_TTL = 5 * MIN, PASSKEYS = 10;
 const COOKIE = '__Host-session';
 // The special papers of whoever runs the site, drawn in src/style.css and src/Lid.tsx.
-const OWN_PAPERS = 4;
+const OWN_PAPERS = 4, NO_PAPER = -1;
 const HEADERS = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-h3GYPBFE6Av6zUWOZYeC83lN95g5tnhsj1pyM3woz/c='; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
   'Strict-Transport-Security': 'max-age=31536000',
@@ -169,7 +169,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     const [{ results }, { results: [boss] }] = await env.DB.batch([env.DB.prepare('SELECT * FROM entries WHERE capsule_id = ? ORDER BY created_at, rowid').bind(c.id), siteOwner(env)]) as [D1Result<Entry>, D1Result<SiteOwner>];
     const member = owner || results.some((e) => e.approved && wrote(v, e));
     // Found through the account, never through a name. Without a chosen paper, each jar always shows the same one.
-    const mark = (x: Capsule | Entry) => boss && x.user_id === boss.id && !x.claimed && { mark: boss.paper ?? [...c.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % OWN_PAPERS };
+    const mark = (x: Capsule | Entry) => boss && boss.paper !== NO_PAPER && x.user_id === boss.id && !x.claimed && { mark: boss.paper ?? [...c.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % OWN_PAPERS };
     return {
       id: c.id, data: c.data, lockAt: c.lock_at, openAt: c.open_at, now, locked: now >= c.lock_at, opened, owner, member, ...mark(c),
       ...(opened && member && { beacon: await beacon(env, c.open_at) }),
@@ -329,14 +329,14 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       const [rows, totals, opening] = await env.DB.batch([
         env.DB.prepare('SELECT day, kind, step, source, device, n FROM stats WHERE day > ? ORDER BY day').bind(new Date(now - days * DAY).toISOString().slice(0, 10)),
         env.DB.prepare(`SELECT (SELECT count(*) FROM capsules) AS jars, (SELECT count(*) FROM capsules WHERE open_at <= ?) AS opened,
-          (SELECT count(*) FROM entries WHERE approved = 1) AS people, (SELECT count(*) FROM entries WHERE approved = 0) AS waiting, (SELECT count(*) FROM users) AS accounts`).bind(now),
+          (SELECT count(*) FROM entries WHERE approved = 1) AS people, (SELECT count(*) FROM entries WHERE approved = 0) AS waiting, (SELECT count(*) FROM users) AS accounts, (SELECT count(*) FROM capsules WHERE user_id = ?) AS mine`).bind(now, user!.id),
         env.DB.prepare('SELECT open_at, count(*) AS jars FROM capsules GROUP BY open_at ORDER BY jars DESC, open_at LIMIT 12'),
       ]);
       return { data: { rows: rows.results, totals: totals.results[0], opening: opening.results } };
     }
     if (url.pathname === '/api/owner/paper' && req.method === 'PUT') {
       const { paper } = await readJson(req);
-      if (paper !== null && !(Number.isInteger(paper) && (paper as number) >= 0 && (paper as number) < OWN_PAPERS)) throw new HttpError(400, 'Choose one of the papers.');
+      if (paper !== null && !(Number.isInteger(paper) && (paper as number) >= NO_PAPER && (paper as number) < OWN_PAPERS)) throw new HttpError(400, 'Choose one of the papers.');
       await env.DB.prepare('UPDATE users SET paper = ? WHERE id = ?').bind(paper, user!.id).run();
       return { status: 204 };
     }

@@ -504,6 +504,7 @@ test('statistics and takedowns are for the person who runs the site only', async
   assert.equal(status, 200);
   assert.deepEqual([body.rows.length, body.totals.jars, body.totals.accounts, body.opening], [1, 1, 2, [{ open_at: OPEN, jars: 1 }]]);
   assert.ok(!JSON.stringify(body).includes(id) && !JSON.stringify(body).includes('sam@'));
+  assert.equal(body.totals.mine, 0, 'everyone\'s jars count, and only those of this account count as mine');
   env.OWNER_EMAIL = undefined;
   assert.equal((await call('GET', '/api/owner/stats', undefined, { cookie: boss })).status, 404);
   env.OWNER_EMAIL = 'boss@example.com';
@@ -569,13 +570,20 @@ test('only the account that runs the site gets the special paper and lid, and ev
     assert.equal((await see(own.id)).mark, paper);
     assert.equal((await call('GET', '/api/me', undefined, { cookie: boss })).body.paper, paper);
   }
-  for (const bad of [4, -1, 1.5, '1', undefined, true, [1]]) assert.equal((await choose(bad)).status, 400);
+  for (const bad of [4, -2, 1.5, '1', undefined, true, [1]]) assert.equal((await choose(bad)).status, 400);
   for (const opts of [{}, { cookie: sam }]) assert.equal((await choose(1, opts)).status, 404);
   assert.equal((await choose(1, { cookie: boss, origin: 'https://evil.example' })).status, 403);
   assert.equal((await see(own.id)).mark, 3);
   assert.equal((await choose(null)).status, 204);
   assert.equal((await see(theirs.id, { cookie: sam })).entries.find((e: any) => e.id === body.id).mark, real.mark);
   assert.ok(!('paper' in (await call('GET', '/api/me', undefined, { cookie: sam })).body));
+
+  // Off: nobody can tell it from any other account, and it can be turned on again.
+  assert.equal((await choose(-1)).status, 204);
+  assert.equal((await call('GET', '/api/me', undefined, { cookie: boss })).body.paper, -1);
+  for (const [id, cookie] of [[theirs.id, sam], [theirs.id, boss], [own.id, boss], [own.id, undefined]] as const) assert.ok(!JSON.stringify(await see(id, { cookie })).includes('"mark"'));
+  assert.equal((await choose(null)).status, 204);
+  assert.ok('mark' in await see(own.id));
 
   // A personal link from someone else ends up in this account at the next sign-in. Their words must not look like the owner's.
   const trap = await make(), words = (await join(trap.id, 'Boss', { token: trap.ownerToken })).body;

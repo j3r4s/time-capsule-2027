@@ -1,3 +1,4 @@
+:root { --torn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 60' preserveAspectRatio='none'%3E%3Cpath d='M15 0H6.7L3.5 3.8Q0.3 7.5 4.3 11.2Q8.3 15 5.1 18.8Q1.9 22.5 4.3 26.2Q6.7 30 2.7 33.8Q-1.3 37.5 2.7 41.2Q6.7 45 4.3 48.8Q1.9 52.5 4.3 56.2L6.7 60H15z'/%3E%3C/svg%3E") 0 0 / 16px 60px no-repeat round, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 60' preserveAspectRatio='none'%3E%3Cpath transform='matrix(-1 0 0 1 16 0)' d='M15 0H6.7L3.5 3.8Q0.3 7.5 4.3 11.2Q8.3 15 5.1 18.8Q1.9 22.5 4.3 26.2Q6.7 30 2.7 33.8Q-1.3 37.5 2.7 41.2Q6.7 45 4.3 48.8Q1.9 52.5 4.3 56.2L6.7 60H15z'/%3E%3C/svg%3E") 100% 0 / 16px 60px no-repeat round, linear-gradient(#000 0 0) 50% / calc(100% - 16px) 100% no-repeat; }
 :root {
   --wall: #2450d3; --table: #1b3fb0; --ink: #14286f; --ink-soft: #4a5a96;
   --yellow: #ffd84a; --pink: #ffabc8; --mint: #a6e4c6; --paper: #fff; --red: #b3240f; --skin: #efbfb3; --skin-line: #c98f84;
@@ -86,8 +87,6 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .own-0:is(.paper-0, .paper-1, .paper-4, .paper-7) { --tie: var(--ink); --bow: url(./papers/bow-ink.svg); }
 /* Lies on top of the other slips, so nothing hides what makes it special. */
 .slip.own { z-index: 1; }
-/* The two flaps cross a little when folded. This keeps the outer one whole. */
-.own .paper-top .paper-back { transform: rotateX(180deg) translateZ(14px); }
 .slip.own-0, .slip.own-3, .own-0 .paper-top .paper-back, .own-3 .paper-top .paper-back { overflow: visible; }
 .slip.own button { overflow: hidden; text-overflow: ellipsis; }
 :is(.slip, .slip-open).own-0::before, .own-0 .paper-top .paper-back::before { content: ""; position: absolute; left: -3px; top: -3px; bottom: -3px; width: calc(1.75em + 3px); background: url(./papers/cloth.svg) 0 0 / .82em; clip-path: polygon(6% 5%, 34% 0, 64% 5%, 100% 1%, 100% 99%, 62% 95%, 32% 100%, 4% 95%, 0 82%, 7% 64%, 0 46%, 7% 26%); }
@@ -110,9 +109,11 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 /* In the jar the paper leaves room for its crown, so the crown bumps into things too and never sticks out of the glass. */
 .slip.own-3 { padding: 1.45em .8em .45em 2.9em; background: linear-gradient(90deg, #0000 49.6%, #14286f26 50%, #0000 51.5%) 0 100% / 100% calc(100% - 1em) no-repeat, linear-gradient(var(--slip), var(--slip)) 0 100% / 100% calc(100% - 1em) no-repeat; }
 .slip.own-3::before { left: .1em; top: .1em; width: 2.6em; }
-/* Unfolded. These sit just in front of the top third, so they turn with it. */
-.own-0 .paper-top::before { content: ""; position: absolute; left: -5px; right: -5px; top: -4px; height: 30px; background: url(./papers/cloth.svg) 0 0 / 15px; transform: translateZ(1px); backface-visibility: hidden; clip-path: polygon(0 0, 100% 0, 100% 84%, 94% 100%, 88% 84%, 82% 100%, 76% 84%, 70% 100%, 64% 84%, 58% 100%, 52% 84%, 46% 100%, 40% 84%, 34% 100%, 28% 84%, 22% 100%, 16% 84%, 10% 100%, 4% 84%, 0 96%); }
-:is(.own-0, .own-2) .paper-top::after { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 38px; background: var(--bow) right 36px top 0 / 52px no-repeat, linear-gradient(var(--tie), var(--tie)) 0 12px / 100% 4px no-repeat; transform: translateZ(1px); backface-visibility: hidden; pointer-events: none; }
+/* Unfolded. These lie on the top third and turn with it. */
+.own .paper-top::before, .own .paper-top::after { z-index: 1; }
+.own .paper-top.is-turned::before, .own .paper-top.is-turned::after { visibility: hidden; }
+.own-0 .paper-top::before { content: ""; position: absolute; left: -5px; right: -5px; top: -4px; height: 30px; background: url(./papers/cloth.svg) 0 0 / 15px; clip-path: polygon(0 0, 100% 0, 100% 84%, 94% 100%, 88% 84%, 82% 100%, 76% 84%, 70% 100%, 64% 84%, 58% 100%, 52% 84%, 46% 100%, 40% 84%, 34% 100%, 28% 84%, 22% 100%, 16% 84%, 10% 100%, 4% 84%, 0 96%); }
+:is(.own-0, .own-2) .paper-top::after { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 38px; background: var(--bow) right 36px top 0 / 52px no-repeat, linear-gradient(var(--tie), var(--tie)) 0 12px / 100% 4px no-repeat; pointer-events: none; }
 .own-0 .paper-top::after { left: -5px; right: -5px; top: 5px; }
 :is(.own-0, .own-2) .paper-top .paper-front { padding-top: 46px; }
 .own-1 .paper-top .paper-front { padding-top: 34px; background: url(./papers/band.svg) 0 0 / 100% 18px no-repeat, var(--paper); }
@@ -121,7 +122,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .own-2 .paper-mid .paper-front { background: #1a317f; box-shadow: inset 2px 0 var(--edge), inset -2px 0 var(--edge); }
 .own-2 .paper-top .paper-front { padding-right: 52px; background: url(./papers/confetti-top.svg) 100% 0 no-repeat, var(--slip); box-shadow: inset 2px 0 var(--edge), inset -2px 0 var(--edge), inset 0 2px var(--edge); }
 .own-2 .paper-low .paper-front { padding-right: 52px; padding-bottom: 28px; background: url(./papers/confetti-bottom.svg) 100% 100% no-repeat, var(--slip); box-shadow: inset 2px 0 var(--edge), inset -2px 0 var(--edge), inset 0 -2px var(--edge); }
-.own-3 .paper-top::before { left: 18px; top: -42px; width: 78px; transform: translateZ(1px) rotate(-7deg); backface-visibility: hidden; }
+.own-3 .paper-top::before { left: 18px; top: -42px; width: 78px; transform: rotate(-7deg); }
 .note-open:has(.own-3) { padding-top: 60px; }
 
 .how { width: min(100%, 1200px); margin: 0 auto; padding: 96px 24px 48px; }
@@ -133,15 +134,16 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .is-held .how-stage { position: sticky; top: 0; height: 100svh; display: grid; align-content: center; gap: clamp(28px, 7svh, 72px); }
 .is-held .how-steps { display: grid; }
 .is-held .how-steps li { grid-area: 1 / 1; justify-content: start; }
-.paper { width: 260px; color: var(--ink); perspective: 900px; transform-style: preserve-3d; }
-.paper-third { position: relative; height: 86px; transform-style: preserve-3d; }
+.paper { isolation: isolate; width: 260px; color: var(--ink); }
+.paper-third { position: relative; height: 86px; }
 .paper-top { transform-origin: 50% 100%; z-index: 2; }
 .paper-low { transform-origin: 50% 0; z-index: 1; }
-.paper-front, .paper-back { position: absolute; inset: 0; display: grid; place-items: center start; padding: 12px 20px; background: var(--slip); backface-visibility: hidden; -webkit-backface-visibility: hidden; font-weight: 600; line-height: 1.25; overflow: hidden; overflow-wrap: anywhere; }
+.paper-front, .paper-back { position: absolute; inset: 0; display: grid; place-items: center start; padding: 12px 20px; background: var(--slip); font-weight: 600; line-height: 1.25; overflow: hidden; overflow-wrap: anywhere; }
 .paper-front.hand { font-size: 1.25rem; }
 .paper-low .paper-front { place-items: center end; }
 .paper-mid .paper-front { background: color-mix(in srgb, var(--slip) 97%, var(--ink)); }
-.paper-back { background: color-mix(in srgb, var(--slip) 94%, var(--ink)); transform: rotateX(180deg); place-items: center; font: 600 1.375rem/1.2 "Shantell Sans Variable", cursive; }
+.paper-back { background: color-mix(in srgb, var(--slip) 94%, var(--ink)); transform: scaleY(-1); place-items: center; font: 600 1.375rem/1.2 "Shantell Sans Variable", cursive; }
+.paper-third:not(.is-turned) .paper-back, .is-turned .paper-front { visibility: hidden; }
 
 .world { width: min(100%, 1200px); min-height: 560px; margin: 0 auto; padding: 72px 24px; display: grid; gap: 40px; }
 .world p { margin-top: 12px; }
@@ -158,8 +160,7 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .sheet { position: relative; isolation: isolate; width: min(100% - 32px, 560px); margin: 24px auto 56px; padding: 32px 24px 36px; color: var(--ink); }
 /* The paper has torn sides. It is a separate layer so the mask can't cut off focus rings. */
 .sheet::before { content: ""; position: absolute; z-index: -1; inset: 0 -6px; background: var(--paper);
-  --edges: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 60' preserveAspectRatio='none'%3E%3Cpath d='M15 0H6.7L3.5 3.8Q0.3 7.5 4.3 11.2Q8.3 15 5.1 18.8Q1.9 22.5 4.3 26.2Q6.7 30 2.7 33.8Q-1.3 37.5 2.7 41.2Q6.7 45 4.3 48.8Q1.9 52.5 4.3 56.2L6.7 60H15z'/%3E%3C/svg%3E") 0 0 / 16px 60px no-repeat round, url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 60' preserveAspectRatio='none'%3E%3Cpath transform='matrix(-1 0 0 1 16 0)' d='M15 0H6.7L3.5 3.8Q0.3 7.5 4.3 11.2Q8.3 15 5.1 18.8Q1.9 22.5 4.3 26.2Q6.7 30 2.7 33.8Q-1.3 37.5 2.7 41.2Q6.7 45 4.3 48.8Q1.9 52.5 4.3 56.2L6.7 60H15z'/%3E%3C/svg%3E") 100% 0 / 16px 60px no-repeat round, linear-gradient(#000 0 0) 50% / calc(100% - 16px) 100% no-repeat;
-  -webkit-mask: var(--edges); mask: var(--edges); }
+  -webkit-mask: var(--torn); mask: var(--torn); }
 .hint { margin-top: 8px; font-size: .9375rem; color: var(--ink-soft); }
 .sheet > label:first-child { margin-top: 0; }
 .sheet h1 { font-size: clamp(2rem, 1.6rem + 1.6vw, 2.75rem); }
@@ -232,10 +233,17 @@ textarea { resize: vertical; }
 .own-paper { min-width: 0; margin: 32px 0 0; padding: 0; border: 0; }
 .own-paper legend { padding: 0; font: 400 1.5rem/1.12 "Bagel Fat One", sans-serif; }
 .own-paper p { margin: 10px 0 14px; }
-.own-paper label { display: grid; grid-template-columns: 20px 1fr auto 62px; align-items: center; gap: 0 14px; min-height: 68px; padding: 8px 12px; border-radius: 8px; cursor: var(--point); }
-.own-paper label:has(:checked) { background: #2450d314; }
+.own-paper label { position: relative; isolation: isolate; display: grid; grid-template-columns: 20px 1fr auto 62px; align-items: center; gap: 0 14px; min-height: 68px; margin: 0 0 8px; padding: 8px 18px; cursor: var(--point); }
+/* Each choice is a torn strip. The chosen one is as blue as the wall, so it looks the way it will in the jar. */
+.own-paper label::before { content: ""; position: absolute; z-index: -1; inset: 0; background: #e6ebfb; -webkit-mask: var(--torn); mask: var(--torn); transition: background-color .15s var(--ease); }
+.own-paper label:nth-of-type(even)::before { transform: scaleX(-1); }
+.own-paper label:has(:checked) { color: #fff; }
+.own-paper label:has(:checked)::before { background: var(--wall); }
 .own-paper input { width: 20px; height: 20px; margin: 0; accent-color: var(--wall); }
+.own-paper :checked { accent-color: var(--yellow); }
+.own-paper :checked:focus-visible { outline-color: var(--yellow); }
 .own-paper .slip { position: relative; opacity: 1; cursor: inherit; touch-action: auto; }
+@media (max-width: 379px) { .own-paper label { grid-template-columns: 20px 1fr 62px; } .own-paper .slip { grid-area: 2 / 2 / auto / 4; justify-self: start; margin-top: 6px; } .own-paper label .own-lid { grid-area: 1 / 3; } }
 .own-lid { width: 62px; height: auto; overflow: visible; }
 .check input { width: 20px; height: 20px; accent-color: var(--wall); }
 .prose h2 { font-size: 1.375rem; margin: 28px 0 8px; }

@@ -5,6 +5,21 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { calm, OPENING_DAY, paperColor } from './api.ts';
 
 gsap.registerPlugin(useGSAP, ScrollTrigger);
+// Turns a flap around its crease, seen from EYE pixels away. The flap only gets the shape it would have and stays flat
+// on the page, so what covers what is plain stacking order. iPhones put the middle in front of flaps with real depth.
+const EYE = 900;
+gsap.registerPlugin({
+  name: 'flapTurn',
+  init(flap: HTMLElement, degrees: number) { Object.assign(this, { flap, degrees }); },
+  render(ratio: number, { flap, degrees }: { flap: HTMLElement; degrees: number }) {
+    const angle = (ratio * degrees * Math.PI) / 180, cos = Math.cos(angle), sin = Math.sin(angle) / EYE;
+    const height = flap.parentElement!.offsetHeight, crease = flap.matches('.paper-top') ? flap.offsetHeight : height - flap.offsetHeight;
+    // Below zero the flap has passed the line of sight and shows its back.
+    const scale = cos - (height / 2 - crease) * sin;
+    flap.style.transform = angle ? `matrix3d(1,0,0,0,0,${scale.toFixed(6)},0,${(-sin).toFixed(8)},0,0,1,0,0,0,0,1)` : '';
+    flap.classList.toggle('is-turned', scale < 0);
+  },
+});
 // Keep to real time on slow devices, so sealing never drags.
 gsap.ticker.lagSmoothing(0);
 
@@ -23,8 +38,8 @@ export function Paper({ question, answer, name, color, ref, children }: { questi
 export function fold(paper: Element) {
   const q = gsap.utils.selector(paper);
   return gsap.timeline({ defaults: { ease: 'power2.inOut' } })
-    .to(q('.paper-low'), { rotateX: 178, duration: 0.45 })
-    .to(q('.paper-top'), { rotateX: -176, duration: 0.45 }, '>-0.12');
+    .to(q('.paper-low'), { flapTurn: 178, duration: 0.45 })
+    .to(q('.paper-top'), { flapTurn: -176, duration: 0.45 }, '>-0.12');
 }
 
 export type Note = { id: string; name: string; color: number; mark?: number; answers: { question: string; answer: string }[]; date?: string };

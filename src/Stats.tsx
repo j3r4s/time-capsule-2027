@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api } from './api.ts';
-import { DEVICES, FUNNELS, LABELS, SOURCES } from './steps.ts';
+import { DEVICES, FUNNELS, LABELS, SOURCES, WHOLE_SITE } from './steps.ts';
 
 type Row = { day: string; kind: string; step: string; source: string; device: string; n: number };
-type Data = { rows: Row[]; totals: { jars: number; opened: number; people: number; waiting: number; accounts: number }; opening: { open_at: number; jars: number }[] };
+type Data = { rows: Row[]; totals: { jars: number; opened: number; people: number; waiting: number; accounts: number; mine: number }; opening: { open_at: number; jars: number }[] };
 const RANGES = [7, 30, 90, 365];
 const short = (d: string | number) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const num = (n: number) => n.toLocaleString('en-US');
@@ -38,7 +38,7 @@ export default function Stats() {
   return (
     <section className="sheet stats">
       <h1>Statistics</h1>
-      <p>Only you can see this page. It counts page views, so someone who reloads is counted again.</p>
+      <p>Only you can see this page. It counts everyone on the whole site, in every jar, and you made {num(data.totals.mine)} of the {num(data.totals.jars)} jars so far. It counts page views, so someone who reloads is counted again.</p>
       <dl className="totals">
         {([['Jars', data.totals.jars], ['Opened', data.totals.opened], ['People let in', data.totals.people], ['Waiting to be let in', data.totals.waiting], ['Accounts', data.totals.accounts]] as const).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{num(v)}</dd></div>)}
       </dl>
@@ -57,21 +57,8 @@ export default function Stats() {
       <div className="axis"><span>{short(daily[0][0])}</span><span>{short(daily.at(-1)![0])}</span></div>
       <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th>Visits</th></tr></thead><tbody>{daily.filter(([, n]) => n).reverse().map(([d, n]) => <tr key={d}><td>{short(d)}</td><td>{num(n)}</td></tr>)}</tbody></table></details>
 
-      {Object.entries(FUNNELS).map(([name, steps]) => {
-        const most = Math.max(1, ...steps.map((s) => total('step', s)));
-        return (
-          <div className="scroll" key={name}>
-            <h2>{name}</h2>
-            <table className="funnel">
-              <thead><tr><th>Step</th><th><span className="sr">Share</span></th><th>Reached</th><th>Of last step</th><th>Left here</th><th>Errors</th></tr></thead>
-              <tbody>{steps.map((s, i) => {
-                const n = total('step', s), before = i ? total('step', steps[i - 1]) : 0;
-                return <tr key={s}><th scope="row">{LABELS[s]}</th><td><i style={{ width: `${(n / most) * 100}%` }} /></td><td>{num(n)}</td><td>{before ? `${Math.round((n / before) * 100)}%` : ''}</td><td>{num(total('exit', s))}</td><td>{num(total('error', s))}</td></tr>;
-              })}</tbody>
-            </table>
-          </div>
-        );
-      })}
+      <Funnel title="The whole site" steps={WHOLE_SITE} total={total} />
+      {Object.entries(FUNNELS).map(([title, steps]) => <Funnel key={title} title={title} steps={steps.map((s) => [LABELS[s], [s], []])} total={total} />)}
 
       <div className="pairs">
         <Bars title="Where visitors come from" rows={group('source', SOURCES).map((r) => ({ ...r, name: LABELS_FROM[r.name] }))} />
@@ -86,6 +73,22 @@ export default function Stats() {
 }
 
 const LABELS_FROM: Record<string, string> = { direct: 'Direct or unknown', tiktok: 'TikTok', instagram: 'Instagram', reddit: 'Reddit', google: 'Google', other: 'Other sites' };
+
+function Funnel({ title, steps, total }: { title: string; steps: [string, string[], string[]][]; total: (kind: string, step: string) => number }) {
+  const sum = (kind: string, names: string[]) => names.reduce((n, s) => n + total(kind, s), 0);
+  const reached = steps.map(([, names]) => sum('step', names)), most = Math.max(1, ...reached);
+  return (
+    <div className="scroll">
+      <h2>{title}</h2>
+      <table className="funnel">
+        <thead><tr><th>Step</th><th><span className="sr">Share</span></th><th>Reached</th><th>Of last step</th><th>Left here</th><th>Errors</th></tr></thead>
+        <tbody>{steps.map(([label, names, places], i) => (
+          <tr key={label}><th scope="row">{label}</th><td><i style={{ width: `${(reached[i] / most) * 100}%` }} /></td><td>{num(reached[i])}</td><td>{i && reached[i - 1] ? `${Math.round((reached[i] / reached[i - 1]) * 100)}%` : ''}</td><td>{num(sum('exit', [...names, ...places]))}</td><td>{num(sum('error', [...names, ...places]))}</td></tr>
+        ))}</tbody>
+      </table>
+    </div>
+  );
+}
 
 function Bars({ title, rows }: { title: string; rows: { name: string; n: number }[] }) {
   const most = Math.max(1, ...rows.map((r) => r.n));

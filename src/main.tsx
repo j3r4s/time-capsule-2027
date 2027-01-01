@@ -87,7 +87,7 @@ function Home() {
   const [notes] = useState(pickExamples);
   const [open, setOpen] = useState<Note | null>(null);
   useEffect(() => seen('home'), []);
-  useReached({ '.how-steps li:nth-child(2)': 'home_how', '.world': 'home_world', '.last': 'home_end' });
+  useReached({ '.how-steps li:nth-child(2)': 'home_how', '.world-part': 'home_world', '.last': 'home_end' });
   useEffect(() => {
     if (calm()) return;
     const lenis = new Lenis({ autoRaf: true, anchors: true });
@@ -108,7 +108,8 @@ function Home() {
       </section>
       {open && <OpenNote note={open} onClose={() => setOpen(null)} />}
       <HowItWorks />
-      <Suspense fallback={<div className="world-wait" />}><Globe /></Suspense>
+      {/* The globe loads later. This part is there from the start, so reaching it can be counted. */}
+      <div className="world-part"><Suspense fallback={<div className="world-wait" />}><Globe /></Suspense></div>
       <section className="last">
         <h2>Make one before the year gets going</h2>
         <p>You can add predictions until {day(closing(YEAR), 'UTC')}.</p>
@@ -586,7 +587,7 @@ function ConfirmEmail({ me }: { me: Account }) {
   );
 }
 
-const OWN_PAPERS = ['Tied like the lid', 'Every color at once', 'Midnight', 'Paper crown'];
+const OWN_PAPERS = ['Tied like the lid', 'Every color at once', 'Midnight', 'Paper crown'], NO_PAPER = -1;
 
 // For whoever runs the site. Everyone else keeps the eight usual papers.
 function OwnPaper({ chosen, reload }: { chosen: number | null; reload: Reload }) {
@@ -615,11 +616,11 @@ function OwnPaper({ chosen, reload }: { chosen: number | null; reload: Reload })
     <fieldset className="own-paper is-small" aria-busy={busy}>
       <legend>Your special paper</legend>
       <p>Everyone in a jar with you sees which paper is yours, and that you made this website. Jars you make get the lid that goes with it. A change shows in all your jars.</p>
-      {[null, ...OWN_PAPERS.keys()].map((mark) => (
+      {[null, ...OWN_PAPERS.keys(), NO_PAPER].map((mark) => (
         <label key={mark}>
           <input type="radio" name="own-paper" checked={shown === mark} onChange={() => pick(mark)} />
-          <span>{mark === null ? 'A different one in each jar' : OWN_PAPERS[mark]}</span>
-          {mark !== null && <><span className={`slip ${paperColor(mark + 3, mark)}`} aria-hidden="true">You</span><Lid mark={mark} className="own-lid" /></>}
+          <span>{mark === null ? 'A different one in each jar' : OWN_PAPERS[mark] ?? 'Off, like everyone else'}</span>
+          {mark !== null && <><span className={`slip ${paperColor(mark + 3, mark === NO_PAPER ? undefined : mark)}`} aria-hidden="true">You</span><Lid mark={mark === NO_PAPER ? undefined : mark} className="own-lid" /></>}
         </label>
       ))}
       {error}
