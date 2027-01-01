@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import createGlobe from 'cobe';
 import gsap from 'gsap';
-import { calm, OPENS } from './api.ts';
+import { calm, day, OPENS } from './api.ts';
 
 const CITIES: { name: string; at: [number, number]; zone: string }[] = [
   { name: 'Los Angeles', at: [34.05, -118.24], zone: 'America/Los_Angeles' },
@@ -56,7 +56,7 @@ export default function Globe() {
     <section className="world">
       <div>
         <h2>Everyone opens it at the same time</h2>
-        <p>Jars open at 12:00 UTC. Pick a city to see what time that is there on December 31, 2027.</p>
+        <p>Jars open at 12:00 UTC. Pick a city to see what time that is there on {day(OPENS)}.</p>
         <ul className="cities">
           {CITIES.map((c, i) => (
             <li key={c.name}><button type="button" aria-pressed={i === city} onClick={() => go(i)}><span>{c.name}</span><span className="num">{opensIn(c.zone)}</span></button></li>

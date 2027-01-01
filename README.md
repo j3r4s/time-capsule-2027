@@ -1,6 +1,6 @@
-# The 2027 jar
+# The jar
 
-A jar of predictions for your friend group. Make a jar, send one link, and everyone adds their answers. Nobody can read them until the jar opens, usually on December 31, 2027.
+A jar of predictions for your friend group. Make a jar, send one link, and everyone adds their answers. Nobody can read them until the jar opens, usually on December 31.
 
 React and Vite in `src/`, one Cloudflare Worker with a D1 database in `worker/`, email through Resend.
 
@@ -20,12 +20,18 @@ Open http://localhost:8787. Emails are not sent locally; their text, including s
 
 1. `npx wrangler login`
 2. `npx wrangler d1 create time-capsule-2027-eu --jurisdiction eu`, then add the `database_id` it prints to `wrangler.jsonc`
-3. In Resend, add the domain `2027.srnk1.eu`, copy its DNS records to Cloudflare, and create an API key that can only send
+3. In Resend, add the domain `mail.srnk1.eu`, copy its DNS records to Cloudflare, and create an API key that can only send
 4. Copy `.env.example` to `.env.local` and fill in your name and contact address, which the legal pages show
 5. `npm run deploy`
 6. `npx wrangler secret put RESEND_API_KEY`
 
-To use another domain, change `routes`, `SITE_URL` and `MAIL_FROM` in `wrangler.jsonc`, and the share image address in `index.html`.
+To use another domain, change `routes`, `SITE_URL` and `MAIL_FROM` in `wrangler.jsonc`, and the share image address in `index.html`. `YEAR` in these places is filled in by the server.
+
+## When the year changes
+
+Nobody has to do anything. Each year has its own address, like `2027.srnk1.eu`. On December 31 at 12:00 UTC, when that year's jars open, the start page moves on to the next year's address. Titles, dates, the link preview and the emails follow (`src/year.ts`).
+
+Earlier addresses keep working for the jars made there, because browsers store the keys per address. Addresses and preview pictures are ready up to 2036. For more years, raise `LAST` in `src/year.ts`, add the routes to `wrangler.jsonc` and run `node scripts/share.mjs`.
 
 Resend's free plan sends 100 emails a day. Opening-day emails that hit the limit are retried until they go out.
 

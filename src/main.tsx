@@ -3,10 +3,11 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import gsap from 'gsap';
 import Lenis from 'lenis';
-import { api, calm, COLORS, claimSaved, day, fetchJar, paperColor, jarLink, NoKey, OPENS, personalLink, readJar, saved, sealEntry, sealJar, tokens, type Account, type Capsule, type Entry } from './api.ts';
+import { api, calm, COLORS, claimSaved, day, fetchJar, paperColor, jarLink, NoKey, OPENS, personalLink, readJar, saved, sealEntry, sealJar, siteOf, tokens, YEAR, type Account, type Capsule, type Entry } from './api.ts';
 import { forgetVault, PASSWORD_MIN, setVaultPassword, syncVault, unlockVault, type Vault } from './vault.ts';
 import { failed, go, seen, watchExits } from './track.ts';
 import { newKey } from './crypto.ts';
+import { closing } from './year.ts';
 import { Jar } from './Jar.tsx';
 import { fold, HowItWorks, OpenNote, Paper, type Note } from './Paper.tsx';
 import { Privacy, Report, Terms } from './Legal.tsx';
@@ -33,7 +34,7 @@ const EXAMPLES = [
   ['no more\ngroup trip', 'What are we all sick of?', 'Planning the trip we never take.', 'Leo', 26],
 ] as const;
 function pickExamples() {
-  const left = EXAMPLES.map((e, i) => ({ id: `s${i}`, text: e[0], name: e[3], date: `December ${e[4]}, 2026`, answers: [{ question: e[1], answer: e[2] }] }));
+  const left = EXAMPLES.map((e, i) => ({ id: `s${i}`, text: e[0], name: e[3], date: `December ${e[4]}, ${YEAR - 1}`, answers: [{ question: e[1], answer: e[2] }] }));
   const colors = Array.from({ length: COLORS }, (_, i) => i), take = <T,>(from: T[]) => from.splice(Math.floor(Math.random() * from.length), 1)[0];
   return Array.from({ length: 5 }, () => ({ ...take(left), color: take(colors) }));
 }
@@ -43,7 +44,7 @@ function Shell({ children, me }: { children: ReactNode; me: Account | null | und
   return (
     <>
       <header className="top">
-        <a href="/" className="brand"><img src="/icon.svg" alt="" width="28" height="28" />The 2027 jar</a>
+        <a href="/" className="brand"><img src="/icon.svg" alt="" width="28" height="28" />The {YEAR} jar</a>
         {me !== undefined && <a href="/account">{me ? 'My jars' : 'Sign in'}</a>}
       </header>
       <main>{children}</main>
@@ -92,13 +93,13 @@ function Home() {
   return (
     <>
       <section className="hero">
-        <h1 className="sr">What will 2027 do to your friends?</h1>
+        <h1 className="sr">What will {YEAR} do to your friends?</h1>
         <div className="words what" aria-hidden="true">What will</div>
-        <div className="digits a" aria-hidden="true"><span>20</span></div>
-        <div className="digits b" aria-hidden="true"><span>27</span></div>
+        <div className="digits a" aria-hidden="true"><span>{String(YEAR).slice(0, 2)}</span></div>
+        <div className="digits b" aria-hidden="true"><span>{String(YEAR).slice(2)}</span></div>
         <div className="words do" aria-hidden="true">do to your<span> friends?</span></div>
         <div className="words friends" aria-hidden="true">friends?</div>
-        <p className="lead">Everyone drops in a guess. On December 31, 2027 you open the jar and see who was right.</p>
+        <p className="lead">Everyone drops in a guess. On {day(OPENS)} you open the jar and see who was right.</p>
         <div className="go"><a className="button" href="/new">Make a jar</a><p className="small">It’s free and you don’t need an account</p></div>
         <Jar slips={notes} closed label="Example predictions" onOpen={(id) => setOpen(notes.find((n) => n.id === id)!)} />
       </section>
@@ -107,7 +108,7 @@ function Home() {
       <Suspense fallback={<div className="world-wait" />}><Globe /></Suspense>
       <section className="last">
         <h2>Make one before the year gets going</h2>
-        <p>You can add predictions until January 31, 2027.</p>
+        <p>You can add predictions until {day(closing(YEAR))}.</p>
         <a className="button" href="/new">Make a jar</a>
       </section>
     </>
@@ -119,7 +120,7 @@ function NewJar() {
   const next = useRef(STARTERS.length);
   const [rows, setRows] = useState(STARTERS.map((value, id) => ({ id, value })));
   const [added, setAdded] = useState(-1);
-  const [date, setDate] = useState('2027-12-31');
+  const [date, setDate] = useState(`${YEAR}-12-31`);
   useEffect(() => seen('new'), []);
   const { busy, run, error } = useTask();
   const submit = (e: FormEvent) => {
@@ -148,8 +149,8 @@ function NewJar() {
         {rows.length < 8 && <button type="button" className="quiet" onClick={() => { const id = next.current++; setAdded(id); setRows([...rows, { id, value: '' }]); }}>Add a question</button>}
       </fieldset>
       <label htmlFor="opens">When should it open?</label>
-      <input id="opens" type="date" value={date} min={new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)} max="2028-12-31" required onChange={(e) => setDate(e.target.value)} aria-describedby="opens-hint" />
-      <p className="hint" id="opens-hint">Jars are meant to open on December 31, 2027, so keep that date unless you have a reason to change it. You can’t move it later, because everyone’s answers are locked to it.</p>
+      <input id="opens" type="date" value={date} min={new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)} max={`${YEAR + 1}-12-31`} required onChange={(e) => setDate(e.target.value)} aria-describedby="opens-hint" />
+      <p className="hint" id="opens-hint">Jars are meant to open on {day(OPENS)}, so keep that date unless you have a reason to change it. You can’t move it later, because everyone’s answers are locked to it.</p>
       {error}
       <button className="button" disabled={busy}>Make the jar</button>
       <p className="small">You choose who gets in. We can’t read the name or the questions, because your browser encrypts them first. You have to be 16 or older, and by making a jar you accept the <a href="/terms">terms</a>.</p>
@@ -214,7 +215,7 @@ function CopyLink({ label, link, title }: { label: string; link: string; title?:
   const send = Boolean(title) && typeof navigator.share === 'function';
   const share = async () => {
     try {
-      if (send) { await navigator.share({ title: 'The 2027 jar', text: `What will 2027 do to us? Add your predictions to ${title}.`, url: link }); return seen('link_shared'); }
+      if (send) { await navigator.share({ title: `The ${YEAR} jar`, text: `What will ${YEAR} do to us? Add your predictions to ${title}.`, url: link }); return seen('link_shared'); }
       await navigator.clipboard.writeText(link);
       seen(title ? 'link_shared' : 'personal_link');
       setCopied(true); setTimeout(() => setCopied(false), 2000);
@@ -464,7 +465,10 @@ function JarRow({ jar, vault }: { jar: Account['jars'][number]; vault: Vault | u
   const [title, setTitle] = useState('');
   useEffect(() => { const { key } = saved.get(jar.id); if (key) readJar(key, jar.data).then((j) => setTitle(j.title), () => {}); }, [jar, vault]);
   return (
-    <li>{title ? <a href={`/c/${jar.id}`}>{title}</a> : <span className="no-key">{vault?.status === 'locked' ? 'Enter your jar password to open this jar.' : 'This device doesn’t have the key to this jar yet. Open the jar’s link here once, and its name will show up.'}</span>}
+    <li>{title ? <a href={`/c/${jar.id}`}>{title}</a>
+      // Browsers keep keys per address, so a jar from an earlier year may only open where it was made.
+      : jar.year < YEAR && vault?.status !== 'locked' ? <a href={`${siteOf(jar.year)}/c/${jar.id}`}>Open your {jar.year} jar at its old address</a>
+      : <span className="no-key">{vault?.status === 'locked' ? 'Enter your jar password to open this jar.' : 'This device doesn’t have the key to this jar yet. Open the jar’s link here once, and its name will show up.'}</span>}
       {jar.owner && <span>{jar.waiting ? `${jar.waiting} waiting to join` : `${jar.people} in, made by you`}</span>}</li>
   );
 }

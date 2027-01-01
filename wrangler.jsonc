@@ -5,18 +5,29 @@
   "compatibility_date": "2026-12-30",
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "2027.srnk1.eu", "custom_domain": true }],
+  // One address per year, ready in advance. src/year.ts decides which one is current.
+  "routes": [
+    { "pattern": "2027.srnk1.eu", "custom_domain": true },
+    { "pattern": "2028.srnk1.eu", "custom_domain": true },
+    { "pattern": "2029.srnk1.eu", "custom_domain": true },
+    { "pattern": "2030.srnk1.eu", "custom_domain": true },
+    { "pattern": "2031.srnk1.eu", "custom_domain": true },
+    { "pattern": "2032.srnk1.eu", "custom_domain": true },
+    { "pattern": "2033.srnk1.eu", "custom_domain": true },
+    { "pattern": "2034.srnk1.eu", "custom_domain": true },
+    { "pattern": "2035.srnk1.eu", "custom_domain": true },
+    { "pattern": "2036.srnk1.eu", "custom_domain": true }
+  ],
   "assets": {
     "directory": "dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/c/*"]
+    "run_worker_first": ["/*", "!/assets/*", "!/share/*", "!/*.svg", "!/*.png", "!/*.txt"]
   },
   // The Resend key is a secret: npx wrangler secret put RESEND_API_KEY
   "vars": {
-    "SITE_URL": "https://2027.srnk1.eu",
-    "MAIL_FROM": "The 2027 jar <jar@2027.srnk1.eu>",
-    "LOCK_AT": "2027-01-31T12:00:00Z"
+    "SITE_URL": "https://YEAR.srnk1.eu",
+    // The name before the @ follows the year. The domain stays, because mail from a brand new one tends to land in spam.
+    "MAIL_FROM": "The YEAR jar <jarYEAR@mail.srnk1.eu>"
   },
   "d1_databases": [{ "binding": "DB", "database_name": "time-capsule-2027-eu", "database_id": "81531e39-15c7-4257-81db-0566e6ed1af5", "migrations_dir": "migrations" }],
   "ratelimits": [

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { YEAR } from './api.ts';
 import { counting, seen, setCounting } from './track.ts';
 
 // Full name and address of the person who runs the site, from .env.local. EU law requires them in the privacy policy.
@@ -16,7 +17,7 @@ export function Privacy() {
   const [on, setOn] = useState(counting);
   return (
     <Page step="privacy" title="Privacy" updated={PRIVACY_UPDATED}>
-      <p>The 2027 jar is run by {who}, who is responsible for your data. Write to <Mail /> about anything on this page.</p>
+      <p>The {YEAR} jar is run by {who}, who is responsible for your data. Write to <Mail /> about anything on this page.</p>
       <h2>What we can’t read</h2>
       <p>Your browser encrypts group names, questions, first names and answers before sending them. The key is the part of your jar’s link after the # sign, and browsers don’t send that part to us. If everyone in a group loses the link, we can’t open the jar for them.</p>
       <p>If you choose a jar password, your account also keeps the keys to your jars. Your browser encrypts them with that password first, and we never get the password. We can’t read the keys or reset the password.</p>
@@ -53,7 +54,7 @@ export function Privacy() {
 
 export const Terms = () => (
   <Page step="terms" title="Terms">
-    <p>The 2027 jar is a free hobby project run by {who}. By making a jar, joining one or creating an account, you agree to these terms. You can reach us in English or Slovak at <Mail />.</p>
+    <p>The {YEAR} jar is a free hobby project run by {who}. By making a jar, joining one or creating an account, you agree to these terms. You can reach us in English or Slovak at <Mail />.</p>
     <h2>Who can use it</h2>
     <p>You have to be at least 16.</p>
     <h2>What you write</h2>

@@ -1,11 +1,12 @@
 import { isKey, newKey, random, seal, unseal } from './crypto.ts';
 import { lock, unlock } from './timelock.ts';
+import { opening, yearAt } from './year.ts';
 
 export type Entry = { id: string; name: string; mine: boolean; approved: boolean; color: number; answers?: string[] | null };
 type Status = { id: string; lockAt: number; openAt: number; now: number; locked: boolean; opened: boolean; owner: boolean; member: boolean };
 export type Capsule = Status & { title: string; questions: string[]; entries: Entry[]; stuck: boolean };
 type Sealed = Status & { data: string; beacon?: string | null; entries: { id: string; name: string; mine: boolean; approved: boolean; color: number; answers?: string; released?: string | null }[] };
-export type Account = { email: string; remind: boolean; runsSite?: boolean; jars: { id: string; data: string; owner: boolean; entries: string[]; people?: number; waiting?: number }[] };
+export type Account = { email: string; remind: boolean; runsSite?: boolean; jars: { id: string; data: string; year: number; owner: boolean; entries: string[]; people?: number; waiting?: number }[] };
 // `spares` are keys to this account's own answers that were written on other devices, by entry id.
 export type Saved = { key?: string; ownerToken?: string; entryId?: string; entryToken?: string; recovery?: string; spares?: Record<string, string> };
 
@@ -138,7 +139,10 @@ export async function fetchJar(id: string): Promise<Capsule> {
 }
 
 export const day = (ms: number) => new Date(ms).toLocaleDateString('en', { month: 'long', day: 'numeric', year: 'numeric' });
-export const OPENS = Date.UTC(2027, 11, 31, 12);
+// Each year has its own address, so the address says which year this page is about. On a computer running it locally, the clock does.
+export const YEAR = Number(/^(\d{4})\./.exec(globalThis.location?.hostname ?? '')?.[1]) || yearAt(Date.now());
+export const OPENS = opening(YEAR);
+export const siteOf = (year: number) => location.origin.replace(/\/\/\d{4}\./, `//${year}.`);
 export const COLORS = 8;
 // The server picks a color for each entry, so everyone in the group sees the same one.
 export const paperColor = (color: number) => `paper-${Math.abs(Math.trunc(Number(color) || 0)) % COLORS}`;

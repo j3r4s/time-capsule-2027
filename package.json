@@ -2,7 +2,7 @@
   "name": "time-capsule-2027",
   "version": "0.2.0",
   "private": true,
-  "description": "A jar of predictions for your friend group, sealed until December 31, 2027.",
+  "description": "A jar of predictions for your friend group, sealed until the end of the year.",
   "type": "module",
   "license": "MIT",
   "scripts": {

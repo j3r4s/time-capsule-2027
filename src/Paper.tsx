@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { calm, paperColor } from './api.ts';
+import { calm, day, OPENS, paperColor } from './api.ts';
 
 gsap.registerPlugin(useGSAP, ScrollTrigger);
 // Keep to real time on slow devices, so sealing never drags.
@@ -59,7 +59,7 @@ export function OpenNote({ note, onClose }: { note: Note; onClose: () => void })
 const STEPS = [
   { title: 'Write your predictions', text: 'Everyone in the group answers the same questions, like who moves away first or who gets a new job.' },
   { title: 'Seal them', text: 'Your browser encrypts your answers and locks them until opening day. Until then nobody can read them, and that includes us and whoever made the jar.' },
-  { title: 'Open the jar', text: 'On opening day the link you already have shows everyone’s answers. For most jars that’s December 31, 2027.' },
+  { title: 'Open the jar', text: `On opening day the link you already have shows everyone’s answers. For most jars that’s ${day(OPENS)}.` },
 ];
 
 // Phones and small tablets, where the paper and the text don't fit next to each other.

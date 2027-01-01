@@ -11,7 +11,9 @@ export function setCounting(on: boolean) { try { if (on) localStorage.removeItem
 function source() {
   if (!document.referrer) return 'direct';
   const host = new URL(document.referrer).hostname;
-  if (host === location.hostname) return 'direct';
+  // Last year's address sends people here, and that is still this site.
+  const site = (name: string) => name.replace(/^\d{4}\./, '');
+  if (site(host) === site(location.hostname)) return 'direct';
   return SOURCES.find((s) => host.includes(s)) ?? 'other';
 }
 function send(kind: string, step: string) {

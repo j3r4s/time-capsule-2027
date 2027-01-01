@@ -1,18 +1,18 @@
 import { openMail, signInMail, type Mail } from './emails.ts';
 import { DRAND, MIRRORS, roundFor } from '../src/drand.ts';
 import { DEVICES, SOURCES, STEPS } from '../src/steps.ts';
+import { closing, fill, FIRST, opening, yearAt } from '../src/year.ts';
 
 const MIN = 60_000, DAY = 86_400_000;
 // The server only sees ciphertext, so it can limit size but not content. Browsers check the content.
 const LIMITS = { data: 9_000, name: 400, answers: 14_000, people: 50, waiting: 100, body: 20_480, vault: 100_000, vaultBody: 102_400 };
 const COLORS = 8; // as many as src/style.css has papers
-const LAST_OPENING = Date.parse('2028-12-31T12:00:00Z');
 const LOGIN_TTL = 15 * MIN, SESSION_TTL = 30 * DAY;
 const LOGINS_PER_EMAIL = 3; // per LOGIN_TTL
 const LOGINS_PER_DAY = 80; // site-wide, to stay inside Resend's free 100 emails a day. Raise it with your plan.
 const COOKIE = '__Host-session';
 const HEADERS = {
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-h3GYPBFE6Av6zUWOZYeC83lN95g5tnhsj1pyM3woz/c='; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
   'Strict-Transport-Security': 'max-age=31536000',
   'Referrer-Policy': 'same-origin',
   'Cross-Origin-Opener-Policy': 'same-origin',
@@ -82,12 +82,19 @@ async function readJson(req: Request, max = LIMITS.body): Promise<Json> {
   throw new HttpError(400, 'That request was not valid JSON.');
 }
 
+// The year a request is about, or null if its address is not one of ours or that year has not started yet.
+function yearOf(env: Env, url: URL, now: number) {
+  const current = yearAt(now);
+  for (let year = current; year >= FIRST; year--) if (url.host === new URL(fill(env.SITE_URL, year)).host) return year;
+  return null;
+}
+
 function logError(event: string, err: unknown) {
   console.error(JSON.stringify({ event, message: err instanceof Error ? err.message : String(err) }));
 }
 
 export function createWorker(clock: () => number = Date.now, post: typeof fetch = (...args) => fetch(...args)) {
-  async function send(env: Env, to: string, mail: Mail, idempotencyKey: string, headers?: Record<string, string>) {
+  async function send(env: Env, year: number, to: string, mail: Mail, idempotencyKey: string, headers?: Record<string, string>) {
     if (!env.RESEND_API_KEY) {
       // Local development only: the live site must never put sign-in links in its logs.
       if (env.SITE_URL.startsWith('http://localhost:')) return console.log(`[email to ${to}] ${mail.subject}\n${mail.text}`);
@@ -96,7 +103,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     const res = await post('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-      body: JSON.stringify({ from: env.MAIL_FROM, to: [to], ...mail, headers }),
+      body: JSON.stringify({ from: fill(env.MAIL_FROM, year), to: [to], ...mail, headers }),
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) throw new MailError(res.status, (await res.json<{ name?: string }>().catch(() => null))?.name ?? '');
@@ -148,7 +155,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     };
   }
 
-  async function requestLogin(req: Request, env: Env): Promise<Result> {
+  async function requestLogin(req: Request, env: Env, year: number): Promise<Result> {
     const email = emailAddress((await readJson(req)).email);
     const now = clock();
     const token = secret(32), hash = await sha256(token);
@@ -160,7 +167,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       .bind(hash, email, now, now + LOGIN_TTL, now - LOGIN_TTL, LOGINS_PER_EMAIL, now - DAY, LOGINS_PER_DAY).run();
     if (!meta.changes) throw new HttpError(429, 'Too many sign-in emails were sent. Use the latest one, or try again later.');
     try {
-      await send(env, email, signInMail(`${env.SITE_URL}/signin#${token}`), `login-${hash}`);
+      await send(env, year, email, signInMail(`${fill(env.SITE_URL, year)}/signin#${token}`, year), `login-${hash}`);
     } catch (err) {
       logError('sign_in_mail_failed', err);
       await env.DB.prepare('UPDATE login_tokens SET expires_at = 0 WHERE hash = ?').bind(hash).run();
@@ -221,15 +228,15 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     const signedOut = `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`;
     if (path === '/api/me' && req.method === 'GET') {
       if (!user) return { data: null };
-      const { results } = await env.DB.prepare(`SELECT c.id, c.data, c.user_id IS ?1 AS owner,
+      const { results } = await env.DB.prepare(`SELECT c.id, c.data, c.created_at, c.user_id IS ?1 AS owner,
           (SELECT count(*) FROM entries WHERE capsule_id = c.id AND approved = 1) AS people,
           (SELECT count(*) FROM entries WHERE capsule_id = c.id AND approved = 0) AS waiting
         FROM capsules c WHERE c.user_id = ?1 OR EXISTS (SELECT 1 FROM entries e WHERE e.capsule_id = c.id AND e.user_id = ?1)
-        ORDER BY c.created_at DESC LIMIT 200`).bind(user.id).all<{ id: string; data: string; owner: number; people: number; waiting: number }>();
+        ORDER BY c.created_at DESC LIMIT 200`).bind(user.id).all<{ id: string; data: string; created_at: number; owner: number; people: number; waiting: number }>();
       const mine = (await env.DB.prepare('SELECT id, capsule_id FROM entries WHERE user_id = ?').bind(user.id).all<{ id: string; capsule_id: string }>()).results;
       return { data: { email: user.email, remind: Boolean(user.remind), ...(runsSite(env, user) && { runsSite: true }), jars: results.map((j) => {
         const owner = Boolean(j.owner);
-        return { id: j.id, data: j.data, owner, entries: mine.filter((e) => e.capsule_id === j.id).map((e) => e.id), ...(owner && { people: j.people, waiting: j.waiting }) };
+        return { id: j.id, data: j.data, year: yearAt(j.created_at), owner, entries: mine.filter((e) => e.capsule_id === j.id).map((e) => e.id), ...(owner && { people: j.people, waiting: j.waiting }) };
       }) } };
     }
     if (!user) throw new HttpError(401, 'You are signed out. Sign in and try again.');
@@ -291,13 +298,13 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
   async function createCapsule(req: Request, env: Env, user: User | null): Promise<Result> {
     const body = await readJson(req);
     const data = sealed(body.data, LIMITS.data), openAt = body.openAt;
-    const now = clock(), closing = Date.parse(env.LOCK_AT), local = env.SITE_URL.startsWith('http://localhost:');
-    if (now >= closing) throw new HttpError(403, 'It is too late to make a jar for 2027.');
+    const now = clock(), year = yearAt(now), closes = closing(year), local = env.SITE_URL.startsWith('http://localhost:');
+    if (now >= closes) throw new HttpError(403, `It is too late to make a jar for ${year}.`);
     // Noon UTC only, so jars share a few unlock values. Local tests may open sooner.
-    if (typeof openAt !== 'number' || !Number.isSafeInteger(openAt) || openAt > LAST_OPENING || (!local && (openAt < now + DAY || openAt % DAY !== DAY / 2))) {
-      throw new HttpError(400, 'Pick an opening date between two days from now and December 31, 2028.');
+    if (typeof openAt !== 'number' || !Number.isSafeInteger(openAt) || openAt > opening(year + 1) || (!local && (openAt < now + DAY || openAt % DAY !== DAY / 2))) {
+      throw new HttpError(400, `Pick an opening date between two days from now and December 31, ${year + 1}.`);
     }
-    const lockAt = Math.min(closing, openAt);
+    const lockAt = Math.min(closes, openAt);
     const id = secret(12), ownerToken = secret(24);
     await env.DB.prepare('INSERT INTO capsules (id, data, owner_hash, user_id, lock_at, open_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(id, data, await sha256(ownerToken), user?.id ?? null, lockAt, openAt, now).run();
@@ -344,7 +351,8 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       await env.DB.prepare('UPDATE users SET remind = 0 WHERE unsubscribe = ?').bind(url.searchParams.get('t') ?? '').run();
       return { status: 204 };
     }
-    if (write && req.headers.get('origin') !== env.SITE_URL) throw new HttpError(403, 'This request came from another site.');
+    const year = yearOf(env, url, clock());
+    if (write && (!year || req.headers.get('origin') !== fill(env.SITE_URL, year))) throw new HttpError(403, 'This request came from another site.');
     if (path === '/api/seen' && req.method === 'POST') {
       const { kind, step, source } = await readJson(req);
       const device = /Mobi|Android/i.test(req.headers.get('user-agent') ?? '') ? DEVICES[0] : DEVICES[1];
@@ -353,7 +361,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         ON CONFLICT DO UPDATE SET n = n + 1`).bind(new Date(clock()).toISOString().slice(0, 10), kind, step, source, device).run();
       return { status: 204 };
     }
-    if (path === '/api/auth/request' && req.method === 'POST') return requestLogin(req, env);
+    if (path === '/api/auth/request' && req.method === 'POST') return requestLogin(req, env, year!);
     if (path === '/api/auth/verify' && req.method === 'POST') return verifyLogin(req, env);
 
     const user = await currentUser(req, env);
@@ -406,10 +414,17 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     throw new HttpError(405, 'Not supported.');
   }
 
-  // Jar pages carry nothing about the jar, because the server cannot read it.
-  async function capsulePage(env: Env, url: URL) {
-    const page = await env.ASSETS.fetch(new Request(new URL('/', url)));
-    return new Response(page.body, { headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Robots-Tag': 'noindex' } });
+  // Every page is the same file with the year filled in. Jar pages carry nothing about the jar, because the server cannot read it.
+  async function page(env: Env, url: URL) {
+    const now = clock(), year = yearOf(env, url, now), current = yearAt(now);
+    // Earlier years keep their address, because browsers store the keys to jars per address. Only the start moves on.
+    if (!year || (year < current && /^\/(new\/?)?$/.test(url.pathname))) {
+      return new Response(null, { status: 302, headers: { ...HEADERS, Location: fill(env.SITE_URL, current) + url.pathname + url.search, 'Cache-Control': 'no-store' } });
+    }
+    const file = await env.ASSETS.fetch(new Request(new URL('/', url)));
+    return new Response(fill(await file.text(), year), {
+      headers: { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ...(url.pathname.startsWith('/c/') && { 'X-Robots-Tag': 'noindex' }) },
+    });
   }
 
   async function openingMails(env: Env) {
@@ -425,9 +440,12 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       const { results: jars } = await env.DB.prepare(`INSERT OR IGNORE INTO reminders (user_id, capsule_id)
         SELECT u.id, c.id FROM users u, capsules c WHERE u.id = ?2 AND ${due} RETURNING capsule_id`).bind(now, u.id).all<{ capsule_id: string }>();
       if (!jars.length) continue;
+      // Links to the address the jar was made at, where this person's browser may have its key.
+      const made = await env.DB.prepare('SELECT created_at FROM capsules WHERE id = ?').bind(jars[0].capsule_id).first<number>('created_at');
+      const year = yearAt(made ?? now), site = fill(env.SITE_URL, year);
       try {
-        await send(env, u.email, openMail(`${env.SITE_URL}/account`, `${env.SITE_URL}/unsubscribe#${u.unsubscribe}`), `open-${u.id}-${jars[0].capsule_id}`, {
-          'List-Unsubscribe': `<${env.SITE_URL}/api/unsubscribe?t=${u.unsubscribe}>`,
+        await send(env, year, u.email, openMail(`${site}/account`, `${site}/unsubscribe#${u.unsubscribe}`, year), `open-${u.id}-${jars[0].capsule_id}`, {
+          'List-Unsubscribe': `<${site}/api/unsubscribe?t=${u.unsubscribe}>`,
           'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
         });
       } catch (err) {
@@ -448,7 +466,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         status, headers: { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...(cookie && { 'Set-Cookie': cookie }) },
       });
       try {
-        return url.pathname.startsWith('/api/') ? json(await api(req, env, url)) : await capsulePage(env, url);
+        return url.pathname.startsWith('/api/') ? json(await api(req, env, url)) : await page(env, url);
       } catch (err) {
         if (err instanceof HttpError) return json({ status: err.status, data: { error: err.message } });
         // The route without its id, so logs never say which jar.

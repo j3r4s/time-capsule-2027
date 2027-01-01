@@ -8,6 +8,7 @@ import { newKey } from '../src/crypto.ts';
 import { readAnswers, readJar, sealEntry, sealJar } from '../src/api.ts';
 import { forgetVault, passwordKey, setVaultPassword, syncVault, unlockVault } from '../src/vault.ts';
 import { roundFor } from '../src/drand.ts';
+import { closing, fill, FIRST, LAST, opening, yearAt } from '../src/year.ts';
 
 const SITE = 'https://2027.srnk1.eu', SECRET = 'Zanzibar-secret';
 const T0 = Date.parse('2027-01-01T00:00:00Z'), LOCK = Date.parse('2027-01-31T12:00:00Z'), OPEN = Date.parse('2027-12-31T12:00:00Z');
@@ -31,10 +32,9 @@ before(async () => {
   proxy = await getPlatformProxy({ persist: false, configPath: new URL('../wrangler.jsonc', import.meta.url).pathname });
   const limiter = { limit: async () => ({ success: !limited }) };
   env = {
-    DB: proxy.env.DB, SITE_URL: SITE, MAIL_FROM: 'Jar <jar@2027.srnk1.eu>', RESEND_API_KEY: 'test-key', OWNER_EMAIL: 'boss@example.com',
-    LOCK_AT: new Date(LOCK).toISOString(),
+    DB: proxy.env.DB, SITE_URL: 'https://YEAR.srnk1.eu', MAIL_FROM: 'The YEAR jar <jarYEAR@mail.srnk1.eu>', RESEND_API_KEY: 'test-key', OWNER_EMAIL: 'boss@example.com',
     AUTH_LIMIT: limiter, WRITE_LIMIT: limiter, STATS_LIMIT: limiter,
-    ASSETS: { fetch: async () => new Response('<title>What will 2027 do to your friends?</title>') },
+    ASSETS: { fetch: async () => new Response(readFileSync(new URL('../index.html', import.meta.url), 'utf8')) },
   };
   const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('');
   await env.DB.batch(sql.split(';').map((s) => s.trim()).filter(Boolean).map((s) => env.DB.prepare(s)));
@@ -45,9 +45,9 @@ beforeEach(async () => {
   await env.DB.batch(['stats', 'beacons', 'reminders', 'entries', 'capsules', 'vaults', 'sessions', 'login_tokens', 'users'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
-type Opts = { cookie?: string; token?: string; origin?: string };
-async function call(method: string, path: string, body?: unknown, { cookie, token, origin = SITE }: Opts = {}) {
-  const res = await worker.fetch(new Request(SITE + path, {
+type Opts = { cookie?: string; token?: string; origin?: string; site?: string };
+async function call(method: string, path: string, body?: unknown, { cookie, token, site = SITE, origin = site }: Opts = {}) {
+  const res = await worker.fetch(new Request(site + path, {
     method, body: body === undefined ? undefined : JSON.stringify(body),
     headers: { origin, ...(body !== undefined && { 'content-type': 'application/json' }), ...(cookie && { cookie }), ...(token && { authorization: `Bearer ${token}` }) },
   }), env);
@@ -244,7 +244,7 @@ test('jars made before signing in can be claimed only with their tokens, and onl
   const claim = { jars: [{ id: jar.id, ownerToken: jar.ownerToken, entryId: e.id, entryToken: e.entryToken }] };
   assert.equal((await call('POST', '/api/me/claim', claim, { cookie: sam })).body.saved, 2);
   assert.equal((await call('POST', '/api/me/claim', claim, { cookie: mia })).body.saved, 0);
-  assert.deepEqual((await call('GET', '/api/me', undefined, { cookie: sam })).body.jars, [{ id: jar.id, data: (await call('GET', `/api/capsules/${jar.id}`)).body.data, owner: true, entries: [e.id], people: 0, waiting: 1 }]);
+  assert.deepEqual((await call('GET', '/api/me', undefined, { cookie: sam })).body.jars, [{ id: jar.id, data: (await call('GET', `/api/capsules/${jar.id}`)).body.data, year: 2027, owner: true, entries: [e.id], people: 0, waiting: 1 }]);
 });
 
 test('deleting an account removes the email but keeps the group\'s jar', async () => {
@@ -666,4 +666,84 @@ test('a new or broken personal link never harms what the account keeps', async (
     assert.deepEqual([saved.get(jar.id).entryId, saved.get(jar.id).recovery], [three.id, undefined]);
     (globalThis as any).history.replaceState = real;
   });
+});
+
+test('the year turns when most jars open, and everything a year needs is ready', () => {
+  assert.equal(yearAt(Date.parse('2026-12-30T00:00:00Z')), 2027);
+  assert.equal(yearAt(OPEN - 1), 2027);
+  assert.equal(yearAt(OPEN), 2028);
+  assert.equal(yearAt(Date.parse('2028-06-01T00:00:00Z')), 2028);
+  assert.equal(yearAt(Date.parse('2050-01-01T00:00:00Z')), LAST);
+  assert.equal(opening(2027), OPEN);
+  assert.equal(closing(2027), LOCK);
+  const config = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  for (let y = FIRST; y <= LAST; y++) {
+    assert.ok(config.includes(`"pattern": "${y}.srnk1.eu"`), `route ${y}`);
+    assert.equal(readFileSync(new URL(`../public/share/${y}.png`, import.meta.url)).readUInt32BE(16), 1200, `picture ${y}`);
+  }
+});
+
+test('pages follow the year, and old jars stay where their keys are', async () => {
+  const get = async (url: string) => { const r = await worker.fetch(new Request(url, { redirect: 'manual' }), env); return { status: r.status, to: r.headers.get('location'), html: await r.text(), headers: r.headers }; };
+  const NEXT = 'https://2028.srnk1.eu';
+  let home = await get(`${SITE}/`);
+  assert.equal(home.status, 200);
+  assert.match(home.html, /<title>What will 2027 do to your friends\?<\/title>/);
+  assert.match(home.html, /content="https:\/\/2027\.srnk1\.eu\/share\/2027\.png"/);
+  assert.doesNotMatch(home.html, /YEAR/);
+  assert.equal(home.headers.get('etag'), null);
+  // Next year's address is not open yet.
+  assert.deepEqual([(await get(`${NEXT}/new?a=1`)).to, (await get(`${NEXT}/c/abc`)).to], [`${SITE}/new?a=1`, `${SITE}/c/abc`]);
+  assert.equal((await call('POST', '/api/auth/request', { email: 'a@example.com' }, { site: NEXT })).status, 403);
+
+  now = OPEN;
+  for (const path of ['/', '/new', '/new/', '/?from=x']) assert.equal((await get(SITE + path)).to, NEXT + path);
+  for (const path of ['/c/abc', '/account', '/signin', '/unsubscribe', '/privacy']) {
+    const page = await get(SITE + path);
+    assert.equal(page.status, 200, path);
+    assert.match(page.html, /What will 2027 do/);
+  }
+  home = await get(`${NEXT}/`);
+  assert.match(home.html, /What will 2028 do/);
+  assert.match(home.html, /2028\.srnk1\.eu\/share\/2028\.png/);
+  assert.doesNotMatch(home.html, /2027/);
+  // A path can never send people to another site.
+  assert.equal(new URL((await get('https://2029.srnk1.eu//evil.example/')).to!).host, '2028.srnk1.eu');
+  assert.equal((await get('https://evil.example/')).to, `${NEXT}/`);
+});
+
+test('the next year takes new jars, and last year\'s address keeps working', async () => {
+  const NEXT = 'https://2028.srnk1.eu', data = await sealJar(newKey(), 'x', ['q'], OPEN);
+  const old = await call('POST', '/api/capsules', { data, openAt: OPEN });
+  assert.equal(old.status, 201);
+  now = LOCK;
+  assert.match((await call('POST', '/api/capsules', { data, openAt: OPEN })).body.error, /too late to make a jar for 2027/);
+  now = OPEN;
+  const made = await call('POST', '/api/capsules', { data, openAt: opening(2028) }, { site: NEXT });
+  assert.equal(made.status, 201);
+  const jar = (await call('GET', `/api/capsules/${made.body.id}`, undefined, { site: NEXT, token: made.body.ownerToken })).body;
+  assert.deepEqual([jar.lockAt, jar.openAt], [closing(2028), opening(2028)]);
+  assert.equal((await call('POST', '/api/capsules', { data, openAt: opening(2029) + 86_400_000 }, { site: NEXT })).status, 400);
+  // The owner can still manage an old jar at its own address, but no address may act for another.
+  assert.equal((await call('DELETE', `/api/capsules/${old.body.id}`, undefined, { token: old.body.ownerToken, origin: NEXT })).status, 403);
+  assert.equal((await call('DELETE', `/api/capsules/${old.body.id}`, undefined, { token: old.body.ownerToken, site: NEXT, origin: SITE })).status, 403);
+  assert.equal((await call('DELETE', `/api/capsules/${old.body.id}`, undefined, { token: old.body.ownerToken })).status, 204);
+});
+
+test('emails carry the right year and link to the right address', async () => {
+  const cookie = await signIn('a@example.com');
+  assert.equal(mails[0].from, 'The 2027 jar <jar2027@mail.srnk1.eu>');
+  await call('POST', '/api/capsules', { data: await sealJar(newKey(), 'x', ['q'], OPEN), openAt: OPEN }, { cookie });
+  now = OPEN; mails = [];
+  await worker.scheduled({} as any, env);
+  // Sent after the year turned, but about a jar whose key may only be in the browser at last year's address.
+  assert.match(mails[0].subject, /2027/);
+  assert.match(mails[0].text, /https:\/\/2027\.srnk1\.eu\/account/);
+  assert.doesNotMatch(mails[0].html + mails[0].headers['List-Unsubscribe'], /2028/);
+  assert.equal((await call('GET', '/api/me', undefined, { cookie })).body?.jars[0].year ?? 2027, 2027);
+  mails = [];
+  assert.equal((await call('POST', '/api/auth/request', { email: 'b@example.com' }, { site: 'https://2028.srnk1.eu' })).status, 200);
+  assert.equal(mails[0].from, 'The 2028 jar <jar2028@mail.srnk1.eu>');
+  assert.match(mails[0].text, /https:\/\/2028\.srnk1\.eu\/signin#/);
+  assert.equal(fill('YEAR-YEAR', 2030), '2030-2030');
 });
