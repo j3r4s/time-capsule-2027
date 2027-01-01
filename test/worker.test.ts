@@ -36,13 +36,13 @@ before(async () => {
     AUTH_LIMIT: { limit: async () => { strict++; return { success: !limited }; } }, WRITE_LIMIT: limiter, STATS_LIMIT: limiter,
     ASSETS: { fetch: async () => new Response(readFileSync(new URL('../index.html', import.meta.url), 'utf8')) },
   };
-  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails', '0005_password_passkeys', '0006_confirmed', '0007_owner_paper'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('\n');
+  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails', '0005_password_passkeys', '0006_confirmed', '0007_owner_paper', '0008_countries'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('\n');
   await env.DB.batch(sql.split(/;[ \t]*(?:\n|$)/).map((s) => s.trim()).filter(Boolean).map((s) => env.DB.prepare(s)));
 });
 after(() => proxy.dispose());
 beforeEach(async () => {
   now = T0; mails = []; drandCalls = 0; drand = () => null; mailStatus = 200; limited = false; env.RESEND_API_KEY = 'test-key';
-  await env.DB.batch(['stats', 'beacons', 'reminders', 'join_mails', 'entries', 'capsules', 'vaults', 'passkeys', 'challenges', 'sessions', 'login_tokens', 'users'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.batch(['stats', 'countries', 'beacons', 'reminders', 'join_mails', 'entries', 'capsules', 'vaults', 'passkeys', 'challenges', 'sessions', 'login_tokens', 'users'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 type Opts = { cookie?: string; token?: string; origin?: string; site?: string };
@@ -603,6 +603,23 @@ test('only the account that runs the site gets the special paper and lid, and ev
   env.OWNER_EMAIL = undefined;
   assert.ok(!('mark' in await see(own.id)));
   env.OWNER_EMAIL = 'boss@example.com';
+});
+
+test('a country shows only after 10 predictions, and nothing ties it to a person or a jar', async () => {
+  const send = (step: string, country?: string, kind = 'step') => worker.fetch(Object.assign(new Request(`${SITE}/api/seen`, { method: 'POST', body: JSON.stringify({ kind, step, source: 'direct' }), headers: { origin: SITE, 'content-type': 'application/json' } }), { cf: { country } }) as any, env);
+  const world = async () => (await call('GET', '/api/world')).body;
+  for (let i = 0; i < 9; i++) await send('join_sent', 'SK');
+  assert.deepEqual(await world(), []);
+  // Looking around, leaving and errors don't count, and neither do places that are no country.
+  for (const [step, country, kind] of [['home', 'SK'], ['join_sent', 'SK', 'exit'], ['join_sent', 'SK', 'error'], ['join_sent', 'T1'], ['join_sent', undefined]] as const) assert.equal((await send(step, country, kind)).status, 204);
+  assert.deepEqual(await world(), []);
+  await send('own_sealed', 'SK');
+  for (let i = 0; i < 12; i++) await send('join_sent', 'AT');
+  assert.deepEqual(await world(), ['AT', 'SK']);
+  assert.deepEqual(Object.keys((await env.DB.prepare('SELECT * FROM countries').all()).results[0]), ['day', 'country', 'n']);
+  now = T0 + 732 * 86_400_000;
+  await worker.scheduled({} as any, env);
+  assert.deepEqual(await world(), []);
 });
 
 test('the color migration spreads existing papers and changes nothing else', async () => {

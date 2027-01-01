@@ -4,7 +4,7 @@ import { counting, seen, setCounting } from './track.ts';
 
 // Full name and address of the person who runs the site, from .env.local. EU law requires them in the privacy policy.
 const OPERATOR: string = import.meta.env.VITE_OPERATOR ?? '';
-const CONTACT: string = import.meta.env.VITE_CONTACT ?? 'you@example.com', UPDATED = 'December 31, 2026', PRIVACY_UPDATED = 'January 1, 2027';
+const CONTACT: string = import.meta.env.VITE_CONTACT ?? 'you@example.com', UPDATED = 'December 31, 2026', PRIVACY_UPDATED = 'January 2, 2027';
 const who = OPERATOR ? `${OPERATOR}, a private person in Slovakia` : 'a private person in Slovakia';
 const Mail = () => <a href={`mailto:${CONTACT}`}>{CONTACT}</a>;
 
@@ -30,7 +30,7 @@ export function Privacy() {
         <li>Your email address, your jars, your email setting and when we last emailed you about them, if you make an account. We need this to sign you in and tell you when someone asks to join a jar you made or a jar opens (Article 6(1)(b)). If you sign up with a password, we only send those emails once you confirm your address.</li>
         <li>If you choose a password: the keys to your jars, encrypted, a scrambled proof of the password, and how many wrong passwords were tried lately and when. If you add a passkey: its public half, when you added it and how often it was used, if your device counts that. We need this to sign you in and open your jars on your other devices (Article 6(1)(b)). It’s deleted with your account.</li>
         <li>Your internet address, for about a minute, when you change something. It stops one person from flooding the site. Error reports may be kept for up to 7 days and don’t name your jar. We have a legitimate interest in keeping the site safe and working (Article 6(1)(f)).</li>
-        <li>Daily totals of how often each step is reached, where people leave, phone or computer, and which kind of site they came from. We have a legitimate interest in seeing what works (Article 6(1)(f)). The totals can’t be traced back to you.</li>
+        <li>Daily totals of how often each step is reached, where people leave, phone or computer, and which kind of site they came from, and how many people added predictions from each country. We work the country out from your internet address, which we don’t keep for this. The start page shows a country once it has at least 10. We have a legitimate interest in seeing what works (Article 6(1)(f)). The totals can’t be traced back to you.</li>
       </ul>
       <p>You don’t have to give us any of this, but a jar can’t work without the first item and an account can’t work without the second. We don’t sell data, show ads, build profiles or make automatic decisions about you.</p>
       <label className="check"><input type="checkbox" checked={on} onChange={(e) => { setCounting(e.target.checked); setOn(counting()); }} />Include my visits in the daily totals</label>

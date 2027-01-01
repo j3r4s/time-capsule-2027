@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import createGlobe from 'cobe';
 import gsap from 'gsap';
-import { calm, OPENING_DAY, YEAR } from './api.ts';
+import { api, calm, COLORS, OPENING_DAY, YEAR } from './api.ts';
+import { COUNTRIES } from './countries.ts';
+import { drawTwine, tie } from './twine.ts';
 import { opening } from './year.ts';
 
 const CITIES: { name: string; at: [number, number]; zone: string }[] = [
@@ -26,24 +28,46 @@ export default function Globe() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef({ phi: 0, theta: 0 });
   const redraw = useRef(() => {});
+  const svg = useRef<SVGSVGElement>(null);
   const [city, setCity] = useState(nearest);
+  const [from, setFrom] = useState<string[]>([]);
+  // Two pins make no world yet, so the globe stays as it was until there are three.
+  useEffect(() => { api<string[]>('GET', '/world').then((list) => setFrom(list.length > 2 ? list : []), () => {}); }, []);
+
+  const globe = useRef<ReturnType<typeof createGlobe>>(undefined);
+  const string = useRef(() => {});
 
   useEffect(() => {
     Object.assign(view.current, face(CITIES[city].at));
     const size = canvas.current!.clientWidth, ratio = Math.min(devicePixelRatio, 2);
-    let globe: ReturnType<typeof createGlobe>;
     try {
-      globe = createGlobe(canvas.current!, {
+      globe.current = createGlobe(canvas.current!, {
         devicePixelRatio: ratio, width: size * ratio, height: size * ratio, ...view.current,
         shading: 0, dark: 0, diffuse: 1, mapSamples: 14000, mapBrightness: 3, mapFade: 0.25,
         baseColor: [0.11, 0.24, 0.66], mapColor: [0.66, 0.76, 1], glowColor: [0.14, 0.31, 0.83], markerColor: [1, 0.85, 0.29],
         markers: CITIES.map((c) => ({ location: c.at, size: 0.045 })), markerElevation: 0,
       });
     } catch { return; } // No WebGL: the list of times still says everything.
-    redraw.current = () => globe.update({ ...view.current });
-    return () => { redraw.current = () => {}; globe.destroy(); };
+    redraw.current = () => { globe.current?.update({ ...view.current }); string.current(); };
+    return () => { redraw.current = () => {}; globe.current?.destroy(); globe.current = undefined; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // String from country to country, over the same globe. The pins take the place of the city dots.
+  useEffect(() => {
+    if (!from.length || !globe.current) return;
+    const spots = from.map((c) => COUNTRIES.get(c)).filter((at) => at !== undefined), links = tie(spots), laid = { drawn: calm() ? 1 : 0 };
+    const pins = spots.map((at, i) => ({ at, className: `paper-${i % COLORS}` }));
+    string.current = () => drawTwine(svg.current!, links, pins, { ...view.current, zoom: 1 }, canvas.current!.clientWidth, laid.drawn);
+    globe.current.update({ markers: [] });
+    string.current();
+    let laying: gsap.core.Tween | undefined;
+    const watch = new IntersectionObserver((list) => {
+      if (!laying && !laid.drawn && list.some((e) => e.isIntersecting)) laying = gsap.to(laid, { drawn: 1, duration: 2.4, ease: 'power1.inOut', onUpdate: () => string.current() });
+    }, { threshold: 0.5 });
+    watch.observe(svg.current!);
+    return () => { watch.disconnect(); laying?.kill(); string.current = () => {}; };
+  }, [from]);
 
   const go = (i: number) => {
     setCity(i);
@@ -57,17 +81,20 @@ export default function Globe() {
     <section className="world">
       <div>
         <h2>Everyone opens it at the same time</h2>
-        <p>Jars open at 12:00 UTC. Pick a city to see what time that is there on {OPENING_DAY}.</p>
+        <p>Jars open at 12:00 UTC. Pick a city to see what time that is there on {OPENING_DAY}.{from.length > 0 && ` Predictions have come in from ${from.length} countries so far.`}</p>
         <ul className="cities">
           {CITIES.map((c, i) => (
             <li key={c.name}><button type="button" aria-pressed={i === city} onClick={() => go(i)}><span>{c.name}</span><span className="num">{opensIn(c.zone)}</span></button></li>
           ))}
         </ul>
       </div>
+      <div className="globe-box">
       <canvas ref={canvas} className="globe" aria-hidden="true"
         onPointerDown={(e) => { gsap.killTweensOf(view.current); e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, phi: view.current.phi }; }}
         onPointerMove={(e) => { if (drag.current) { view.current.phi = drag.current.phi + (e.clientX - drag.current.x) / 180; redraw.current(); } }}
         onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} />
+      <svg ref={svg} className="twine" aria-hidden="true"><path className="strand" /><path className="strand" /><g /></svg>
+      </div>
     </section>
   );
 }
