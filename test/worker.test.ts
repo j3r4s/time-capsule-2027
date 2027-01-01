@@ -36,13 +36,13 @@ before(async () => {
     AUTH_LIMIT: limiter, WRITE_LIMIT: limiter, STATS_LIMIT: limiter,
     ASSETS: { fetch: async () => new Response(readFileSync(new URL('../index.html', import.meta.url), 'utf8')) },
   };
-  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('');
+  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('');
   await env.DB.batch(sql.split(';').map((s) => s.trim()).filter(Boolean).map((s) => env.DB.prepare(s)));
 });
 after(() => proxy.dispose());
 beforeEach(async () => {
   now = T0; mails = []; drandCalls = 0; drand = () => null; mailStatus = 200; limited = false; env.RESEND_API_KEY = 'test-key';
-  await env.DB.batch(['stats', 'beacons', 'reminders', 'entries', 'capsules', 'vaults', 'sessions', 'login_tokens', 'users'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.batch(['stats', 'beacons', 'reminders', 'join_mails', 'entries', 'capsules', 'vaults', 'sessions', 'login_tokens', 'users'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 type Opts = { cookie?: string; token?: string; origin?: string; site?: string };
@@ -260,7 +260,8 @@ test('opening emails go out once, only on opening day, and respect opt-outs', as
   const sam = await signIn('sam@example.com'), mia = await signIn('mia@example.com');
   await signIn('nojars@example.com');
   const { id } = await make({ cookie: sam });
-  await join(id, 'Mia', { cookie: mia });
+  const { body } = await join(id, 'Mia', { cookie: mia });
+  await call('POST', `/api/capsules/${id}/entries/${body.id}/approve`, undefined, { cookie: sam });
   await call('PATCH', '/api/me', { remind: false }, { cookie: mia });
   mails = [];
   now = OPEN - 1; await worker.scheduled({} as any, env);
@@ -275,6 +276,99 @@ test('opening emails go out once, only on opening day, and respect opt-outs', as
   const path = mails[0].headers['List-Unsubscribe'].slice(1, -1).replace(SITE, '');
   assert.equal((await call('POST', path, undefined, { origin: '' })).status, 204);
   assert.equal(await count('users WHERE remind = 1 AND email = ?', 'sam@example.com'), 0);
+});
+
+test('whoever made a jar is emailed when someone asks to join, and a flood stays one email', async () => {
+  const MINUTE = 60_000, HOUR = 60 * MINUTE, run = async (at: number) => { now = at; mails = []; await worker.scheduled({} as any, env); return mails; };
+  const sam = await signIn('sam@example.com'), mia = await signIn('mia@example.com');
+  const { id } = await make({ cookie: sam }), anonymous = await make();
+  await join(id, 'Sam', { cookie: sam });
+  assert.equal((await run(T0 + 10 * MINUTE)).length, 0); // the maker's own predictions
+  await join(anonymous.id, 'Leo');
+  await join(id, 'Mia-secret', { cookie: mia }); await join(id, 'Leo');
+  assert.equal((await run(now)).length, 0); // may still be being saved
+  // A failed email is tried again.
+  mailStatus = 429; await run(now + 10 * MINUTE); mailStatus = 200;
+  const [mail, ...more] = await run(now + 10 * MINUTE);
+  assert.equal(more.length, 0);
+  assert.equal(mail.to, 'sam@example.com');
+  assert.match(mail.subject, /wants to join your 2027 jar/);
+  assert.ok(mail.text.includes(`${SITE}/account`) && mail.headers['List-Unsubscribe'].includes(`${SITE}/api/unsubscribe?t=`));
+  for (const secret of [id, key, 'Mia-secret', 'Crew-secret', SECRET]) assert.ok(!JSON.stringify(mail).includes(secret));
+  const sent = now;
+  assert.equal((await run(now + 24 * HOUR)).length, 0); // nobody new
+  now = sent + 24 * HOUR; await join(id, 'Zoe');
+  const second = now + 10 * MINUTE;
+  assert.equal((await run(second)).length, 1);
+  for (let i = 0; i < 5; i++) await join(id, `P${i}`);
+  assert.equal((await run(second + 2 * HOUR)).length, 0);
+  assert.equal((await Promise.all([run(second + 4 * HOUR), worker.scheduled({} as any, env)])).length && mails.length, 1);
+  // Someone let in or turned away before the email goes out needs none.
+  now += 24 * HOUR;
+  const a = (await join(id, 'A')).body, b = (await join(id, 'B')).body;
+  await call('POST', `/api/capsules/${id}/entries/${a.id}/approve`, undefined, { cookie: sam });
+  await call('DELETE', `/api/capsules/${id}/entries/${b.id}`, undefined, { cookie: sam });
+  assert.equal((await run(now + 10 * MINUTE)).length, 0);
+  await call('PATCH', '/api/me', { remind: false }, { cookie: sam });
+  await join(id, 'C');
+  assert.equal((await run(now + 10 * MINUTE)).length, 0);
+});
+
+test('emails about join requests leave room for sign-in emails', async () => {
+  const people = Array.from({ length: 18 }, (_, i) => `u${i}`), row = await entry('x', 'P');
+  await env.DB.batch(people.flatMap((u) => [
+    env.DB.prepare('INSERT INTO users (id, email, unsubscribe, created_at) VALUES (?, ?, ?, ?)').bind(u, `${u}@example.com`, u, T0),
+    env.DB.prepare("INSERT INTO capsules VALUES (?, 'x', 'x', ?, ?, ?, ?)").bind(u, u, LOCK, OPEN, T0),
+    env.DB.prepare('INSERT INTO entries VALUES (?,?,?,?,?,NULL,0,?,NULL,0)').bind(u, u, row.name, row.answers, 'x', T0),
+  ]));
+  for (let i = 1; i < 6; i++) { now = T0 + i * 600_000; await worker.scheduled({} as any, env); }
+  assert.equal(new Set(mails.map((m) => m.to)).size, 15);
+  assert.equal(mails.length, 15);
+  now = T0 + 25 * 3_600_000; await worker.scheduled({} as any, env);
+  assert.equal(new Set(mails.map((m) => m.to)).size, 18); // the rest are late, not lost
+  assert.equal(mails.length, 18);
+});
+
+test('the daily limit for join emails is fair, survives deleted accounts and keeps no history', async () => {
+  const HOUR = 3_600_000, run = (at: number) => { now = at; return worker.scheduled({} as any, env); };
+  const old = await signIn('old@example.com'), { id } = await make({ cookie: old });
+  await join(id, 'A'); await run(T0 + HOUR);
+  assert.equal(mails.at(-1).to, 'old@example.com');
+  await env.DB.batch(Array.from({ length: 14 }, () => env.DB.prepare('INSERT INTO join_mails (at) VALUES (?)').bind(now)));
+  now += 4 * HOUR; await join(id, 'B');
+  // Someone new asks later, and someone who was emailed and deleted their account frees no place.
+  now += HOUR; const fresh = await signIn('new@example.com'), jar = await make({ cookie: fresh }); await join(jar.id, 'C');
+  const gone = await signIn('gone@example.com'); await call('DELETE', '/api/me', undefined, { cookie: gone });
+  mails = []; await run(now + HOUR);
+  assert.equal(mails.length, 0);
+  // One place left: it goes to whoever waited longest.
+  await env.DB.prepare('DELETE FROM join_mails WHERE id = (SELECT max(id) FROM join_mails)').run();
+  await run(now + HOUR);
+  assert.deepEqual(mails.map((m) => m.to), ['old@example.com']);
+  await run(now + 25 * HOUR);
+  assert.deepEqual(mails.map((m) => m.to), ['old@example.com', 'new@example.com']);
+  await run(now + 25 * HOUR);
+  assert.equal(await count('join_mails'), 0);
+});
+
+test('a join email that was sent but not confirmed never hides a later request', async () => {
+  // Like Resend: the same key again sends nothing.
+  const keys = new Set<string>(); let timeout = true;
+  const flaky = createWorker(() => now, (async (_: string, init: any) => {
+    const k = init.headers['Idempotency-Key'];
+    if (!keys.has(k)) { keys.add(k); mails.push(k); }
+    if (timeout) throw new DOMException('timed out', 'TimeoutError');
+    return Response.json({ id: 'x' });
+  }) as any);
+  const cookie = await signIn('sam@example.com'), { id } = await make({ cookie });
+  await join(id, 'Leo');
+  mails = []; now += 600_000; await flaky.scheduled({} as any, env);
+  now += 600_000; await flaky.scheduled({} as any, env);
+  assert.equal(mails.length, 1); // same request, no second email
+  assert.equal(await count('join_mails'), 0);
+  await join(id, 'Mia');
+  timeout = false; now += 600_000; await flaky.scheduled({} as any, env);
+  assert.equal(mails.length, 2);
 });
 
 test('jar pages reveal nothing and emails name no jar', async () => {

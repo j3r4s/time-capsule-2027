@@ -423,7 +423,7 @@ function KeepJar({ c, me, vault, sync }: { c: Capsule } & VaultProps) {
         <p>{status === 'unknown' ? 'Your personal link opens this jar as you on any device, which helps if you lose or change your phone.' : 'Until then, your personal link opens this jar as you on any device.'} Save it somewhere private. We can’t make you a new one.</p>
         <CopyLink label="Your personal link" link={personalLink(c.id)} />
       </> : <p>This browser knows you only through your account, so it has no personal link for you. The device where you made or joined the jar has it.</p>}
-      {!me && <p>Or <a href="/account">save this jar to an account</a> and choose a jar password. Then you don’t need this link, and we email you when the jar opens.</p>}
+      {!me && <p>Or <a href="/account">save this jar to an account</a> and choose a jar password. Then you don’t need this link, and we email you {c.owner ? 'when someone asks to join and ' : ''}when the jar opens.</p>}
     </div>
   );
 }
@@ -486,12 +486,12 @@ function AccountPage({ me, reload, vault, sync }: { reload: () => Promise<void> 
     ) : (
       <form className="sheet" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('POST', '/auth/request', { email }); setSent(email.trim()); seen('login_asked'); }); }}>
         <h1>Sign in or create an account</h1>
-        <p>An account keeps your jars in one place and emails you when they open. You sign in with a link we email you. To open your jars on other devices too, choose a jar password once you’re in.</p>
+        <p>An account keeps your jars in one place. It emails you when someone asks to join a jar you made, and when your jars open. You sign in with a link we email you. To open your jars on other devices too, choose a jar password once you’re in.</p>
         <label htmlFor="email">Your email</label>
         <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={254} autoComplete="email" />
         {error}
         <button className="button" disabled={busy}>Email me a link</button>
-        <p className="small">We use your address for sign-in links and opening-day emails. You have to be 16 or older, and by continuing you accept the <a href="/terms">terms</a>. <a href="/privacy">How we handle your data</a></p>
+        <p className="small">We use your address for sign-in links and emails about your jars. You have to be 16 or older, and by continuing you accept the <a href="/terms">terms</a>. <a href="/privacy">How we handle your data</a></p>
       </form>
     );
   }
@@ -508,7 +508,7 @@ function AccountPage({ me, reload, vault, sync }: { reload: () => Promise<void> 
         <p>Signed in as {me.email}</p>
         {me.runsSite && <p><a href="/stats">Site statistics</a></p>}
         {vault?.status === 'open' && <JarPassword me={me} vault={vault} sync={sync} />}
-        <label className="check"><input type="checkbox" checked={me.remind} disabled={busy} onChange={(e) => { const remind = e.target.checked; void run(async () => { await api('PATCH', '/me', { remind }); await reload(); }); }} />Email me when my jars open</label>
+        <label className="check"><input type="checkbox" checked={me.remind} disabled={busy} onChange={(e) => { const remind = e.target.checked; void run(async () => { await api('PATCH', '/me', { remind }); await reload(); }); }} />Email me when someone asks to join my jars, and when they open</label>
         <div className="controls">
           <button type="button" className="quiet" disabled={busy} onClick={() => run(async () => { const last = await sync().catch(() => undefined); await api('POST', '/me/signout'); forgetVault(last); await reload(); })}>Sign out on all devices</button>
           <Confirm label="Delete my account" ask={stuck ? `Delete your account? You’ll lose ${stuck === 1 ? 'one jar' : `${stuck} jars`} for good, because this browser knows you there only through your account.` : 'Delete your account? Your jars stay open to their groups, and this browser still opens them.'} busy={busy} onYes={() => run(async () => { await api('DELETE', '/me'); forgetVault(); await reload(); })} />
@@ -546,8 +546,8 @@ function Unsubscribe() {
   const token = useSecret();
   const [done, setDone] = useState(false);
   const { busy, run, error } = useTask();
-  return done ? <section className="sheet"><h1>Emails stopped</h1><p>We won’t email you when jars open. They still open on the same day.</p></section>
-    : <section className="sheet"><h1>Stop opening-day emails</h1><p>You’ll still get sign-in links when you ask for one.</p>{error}<button type="button" className="button" disabled={busy} onClick={() => run(async () => { await api('POST', `/unsubscribe?t=${encodeURIComponent(token)}`); setDone(true); })}>Stop these emails</button></section>;
+  return done ? <section className="sheet"><h1>Emails stopped</h1><p>We won’t email you about your jars any more. They still open on the same day, and your account shows how many people are waiting to join.</p></section>
+    : <section className="sheet"><h1>Stop emails about your jars</h1><p>That means emails when someone asks to join and when a jar opens. You’ll still get sign-in links when you ask for one.</p>{error}<button type="button" className="button" disabled={busy} onClick={() => run(async () => { await api('POST', `/unsubscribe?t=${encodeURIComponent(token)}`); setDone(true); })}>Stop these emails</button></section>;
 }
 
 function App() {

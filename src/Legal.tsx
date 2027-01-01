@@ -27,7 +27,7 @@ export function Privacy() {
       <h2>What we store, and why</h2>
       <ul className="points">
         <li>Your jar and predictions, encrypted, with the dates it was made and opens and who was let in. We need this to run the jar you asked for (GDPR Article 6(1)(b)).</li>
-        <li>Your email address, your jars and your email setting, if you make an account. We need this to sign you in and tell you when a jar opens (Article 6(1)(b)).</li>
+        <li>Your email address, your jars, your email setting and when we last emailed you about them, if you make an account. We need this to sign you in and tell you when someone asks to join a jar you made or a jar opens (Article 6(1)(b)).</li>
         <li>The keys to your jars, encrypted with your jar password, if you choose one. We need this to open your jars on your other devices (Article 6(1)(b)). They’re deleted with your account.</li>
         <li>Your internet address, for about a minute, when you change something. It stops one person from flooding the site. Error reports may be kept for up to 7 days and don’t name your jar. We have a legitimate interest in keeping the site safe and working (Article 6(1)(f)).</li>
         <li>Daily totals of how often each step is reached, where people leave, phone or computer, and which kind of site they came from. We have a legitimate interest in seeing what works (Article 6(1)(f)). The totals can’t be traced back to you.</li>

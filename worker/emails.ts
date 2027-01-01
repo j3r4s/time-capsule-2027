@@ -64,3 +64,14 @@ export const openMail = (url: string, unsubscribe: string, year: number) => layo
   note: 'You’re getting this because you saved the jar to your account.',
   slips: [String(year), 'who was right?'],
 });
+
+// Says neither who nor which jar: the server cannot read names.
+export const joinMail = (url: string, unsubscribe: string, year: number) => layout({
+  year, url, unsubscribe,
+  subject: `Someone wants to join your ${year} jar`,
+  heading: 'Someone wants to join your jar',
+  body: ['They wrote their predictions and are waiting for you to let them in.', 'Names are encrypted, so we can’t tell you who it is. Open the jar to see their name, and only let in people you know.'],
+  action: 'See who’s waiting',
+  note: 'You’re getting this because you made a jar and saved it to your account.',
+  slips: ['who is it?', String(year)],
+});

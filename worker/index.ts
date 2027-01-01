@@ -1,4 +1,4 @@
-import { openMail, signInMail, type Mail } from './emails.ts';
+import { joinMail, openMail, signInMail, type Mail } from './emails.ts';
 import { DRAND, MIRRORS, roundFor } from '../src/drand.ts';
 import { DEVICES, SOURCES, STEPS } from '../src/steps.ts';
 import { closing, fill, MOVED, OLD_SITE, opening, yearAt } from '../src/year.ts';
@@ -10,6 +10,8 @@ const COLORS = 8; // as many as src/style.css has papers
 const LOGIN_TTL = 15 * MIN, SESSION_TTL = 30 * DAY;
 const LOGINS_PER_EMAIL = 3; // per LOGIN_TTL
 const LOGINS_PER_DAY = 80; // site-wide, to stay inside Resend's free 100 emails a day. Raise it with your plan.
+const JOIN_MAILS_PER_DAY = 15; // site-wide, so sign-in emails always fit in the same 100
+const JOIN_MAIL_PAUSE = 180 * MIN; // per person, because anyone with a jar's link can ask to join
 const COOKIE = '__Host-session';
 const HEADERS = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=' 'sha256-h3GYPBFE6Av6zUWOZYeC83lN95g5tnhsj1pyM3woz/c='; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
@@ -426,6 +428,42 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     });
   }
 
+  const oneClick = (site: string, token: string) => ({
+    'List-Unsubscribe': `<${site}/api/unsubscribe?t=${token}>`,
+    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+  });
+
+  // Tells people with an account that someone is waiting to join a jar they made. One email covers everyone who asked since the last one.
+  async function joinMails(env: Env) {
+    // Leaves out the last minute, so a request still being saved is covered by the next run instead of by none.
+    const until = clock() - MIN, site = env.SITE_URL;
+    // Whoever has waited longest goes first, so reaching the daily limit delays emails but never drops them.
+    const { results } = await env.DB.prepare(`SELECT u.id, u.email, u.unsubscribe, u.asked_until, max(c.created_at) AS made, max(e.created_at) AS newest
+      FROM users u JOIN capsules c ON c.user_id = u.id JOIN entries e ON e.capsule_id = c.id
+      WHERE u.remind = 1 AND u.asked_until <= ?1 - ${JOIN_MAIL_PAUSE} AND c.open_at > ?1 AND e.approved = 0 AND e.created_at > u.asked_until AND e.created_at <= ?1
+      GROUP BY u.id ORDER BY min(e.created_at) LIMIT 10`).bind(until).all<{ id: string; email: string; unsubscribe: string; asked_until: number; made: number; newest: number }>();
+    for (const u of results) {
+      // Both are marked before sending, so overlapping runs cannot slip past either limit.
+      const slot = await env.DB.prepare(`INSERT INTO join_mails (at) SELECT ?1 WHERE (SELECT count(*) FROM join_mails WHERE at > ?1 - ${DAY}) < ${JOIN_MAILS_PER_DAY} RETURNING id`).bind(until).first<number>('id');
+      if (slot === null) break;
+      const free = env.DB.prepare('DELETE FROM join_mails WHERE id = ?').bind(slot);
+      const { meta } = await env.DB.prepare('UPDATE users SET asked_until = ? WHERE id = ? AND asked_until = ?').bind(until, u.id, u.asked_until).run();
+      if (!meta.changes) { await free.run(); continue; }
+      const year = yearAt(u.made);
+      try {
+        // The key names the newest request, so a retry is only held back as a repeat if nobody else has asked meanwhile.
+        await send(env, year, u.email, joinMail(`${site}/account`, `${site}/unsubscribe#${u.unsubscribe}`, year), `join-${u.id}-${u.newest}`, oneClick(site, u.unsubscribe));
+      } catch (err) {
+        logError('join_mail_failed', err);
+        // As with opening emails: try again next run, unless the address itself was rejected.
+        if (!(err instanceof MailError) || err.retry) {
+          await env.DB.batch([free, env.DB.prepare('UPDATE users SET asked_until = ? WHERE id = ? AND asked_until = ?').bind(u.asked_until, u.id, until)]);
+          break;
+        }
+      }
+    }
+  }
+
   async function openingMails(env: Env) {
     const now = clock();
     // Jars that opened in the last two weeks, that this person made or was let into, and was not told about.
@@ -442,10 +480,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       const made = await env.DB.prepare('SELECT created_at FROM capsules WHERE id = ?').bind(jars[0].capsule_id).first<number>('created_at');
       const year = yearAt(made ?? now), site = env.SITE_URL;
       try {
-        await send(env, year, u.email, openMail(`${site}/account`, `${site}/unsubscribe#${u.unsubscribe}`, year), `open-${u.id}-${jars[0].capsule_id}`, {
-          'List-Unsubscribe': `<${site}/api/unsubscribe?t=${u.unsubscribe}>`,
-          'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-        });
+        await send(env, year, u.email, openMail(`${site}/account`, `${site}/unsubscribe#${u.unsubscribe}`, year), `open-${u.id}-${jars[0].capsule_id}`, oneClick(site, u.unsubscribe));
       } catch (err) {
         logError('opening_mail_failed', err);
         // Quota, outage, timeout, or a key or domain Resend does not accept: try again next run. A rejected address is not retried.
@@ -477,6 +512,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       await env.DB.batch([
         env.DB.prepare('DELETE FROM login_tokens WHERE created_at < ?').bind(now - DAY),
         env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
+        env.DB.prepare('DELETE FROM join_mails WHERE at < ?').bind(now - DAY - MIN),
         // The storage times promised on the privacy page.
         env.DB.prepare('DELETE FROM entries WHERE capsule_id IN (SELECT id FROM capsules WHERE open_at < ?1) OR (approved = 0 AND capsule_id IN (SELECT id FROM capsules WHERE open_at < ?2))').bind(now - 365 * DAY, now - 30 * DAY),
         env.DB.prepare('DELETE FROM capsules WHERE open_at < ?').bind(now - 365 * DAY),
@@ -488,6 +524,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       const { results } = await env.DB.prepare('SELECT DISTINCT open_at FROM capsules WHERE open_at <= ? AND open_at > ?').bind(now, now - 14 * DAY).all<{ open_at: number }>();
       for (const c of results.slice(0, 5)) await beacon(env, c.open_at);
       await openingMails(env);
+      await joinMails(env);
     },
   };
 }

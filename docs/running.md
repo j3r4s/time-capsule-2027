@@ -17,6 +17,8 @@ Protect the Cloudflare account with two-factor sign-in. Whoever gets into it can
 
 Resend's free plan sends 100 emails a day. Opening-day emails that hit the limit are retried until they go out.
 
+Whoever made a jar and saved it to an account gets an email when someone asks to join, within about 10 minutes. Anyone with a jar's link can ask, so each person gets at most one of these every 3 hours, covering everyone who asked since the last one. The whole site sends at most 15 a day, which leaves room for sign-in emails. To change this, edit `JOIN_MAILS_PER_DAY` and `JOIN_MAIL_PAUSE` in `worker/index.ts`.
+
 `public/email-logo.svg` is the BIMI version and `brand/email-logo.png` is for uploading to Google or Apple. Mail providers decide whether to show it.
 
 ## When the year changes
