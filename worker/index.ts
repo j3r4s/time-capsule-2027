@@ -251,7 +251,9 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         env.DB.prepare('UPDATE entries SET user_id = NULL WHERE user_id = ?').bind(user.id),
         env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
         env.DB.prepare('DELETE FROM vaults WHERE user_id = ?').bind(user.id),
-        env.DB.prepare('DELETE FROM login_tokens WHERE email = ?').bind(user.email),
+        // The links stop working and the address goes, but the rows still count towards the daily limit until cleanup.
+        // Otherwise signing in and deleting the account over and over could use up everyone's sign-in emails.
+        env.DB.prepare("UPDATE login_tokens SET email = '', expires_at = 0 WHERE email = ?").bind(user.email),
         env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
       ]);
       return { status: 204, cookie: signedOut };

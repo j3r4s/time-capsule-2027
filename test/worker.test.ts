@@ -252,8 +252,25 @@ test('deleting an account removes the email but keeps the group\'s jar', async (
   const { id } = await make({ cookie });
   assert.equal((await call('DELETE', '/api/me', undefined, { cookie })).status, 204);
   assert.equal((await call('GET', '/api/me', undefined, { cookie })).body, null);
-  for (const t of ['users', 'login_tokens', 'sessions']) assert.equal(await count(t), 0);
+  for (const t of ['users', 'sessions']) assert.equal(await count(t), 0);
+  assert.equal(await count("login_tokens WHERE email != '' OR expires_at > 0"), 0);
   assert.equal((await call('GET', `/api/capsules/${id}`)).status, 200);
+});
+
+test('deleting accounts does not reset the daily limit for sign-in emails', async () => {
+  let sent = 0;
+  for (; sent < 90; sent++) {
+    if ((await call('POST', '/api/auth/request', { email: 'loop@example.com' })).status !== 200) break;
+    const cookie = (await call('POST', '/api/auth/verify', { token: linkToken(), confirm: true })).setCookie!.split(';')[0];
+    await call('POST', '/api/auth/request', { email: 'loop@example.com' }); sent++;
+    const unused = linkToken();
+    assert.equal((await call('DELETE', '/api/me', undefined, { cookie })).status, 204);
+    assert.equal((await call('POST', '/api/auth/verify', { token: unused, confirm: true })).status, 400);
+  }
+  assert.equal(sent, 80);
+  now += 25 * 3_600_000; await worker.scheduled({} as any, env);
+  assert.equal(await count('login_tokens'), 0);
+  await signIn('loop@example.com');
 });
 
 test('opening emails go out once, only on opening day, and respect opt-outs', async () => {
