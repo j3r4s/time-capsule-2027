@@ -4,7 +4,7 @@
   --on-wall: #fff; --on-wall-soft: #dbe4ff; --line: #ffffff2e;
   --ease: cubic-bezier(.2, .7, .3, 1);
   /* Drawn by scripts/cursors.mjs. Browsers that can't use one take the next. */
-  --arrow: url(./cursors/arrow.svg) 5 3, url(./cursors/arrow.png) 5 3, default;
+  --arrow: url(./cursors/arrow.svg) 4 3, url(./cursors/arrow.png) 4 3, default;
   --point: url(./cursors/point.svg) 13 2, url(./cursors/point.png) 13 2, pointer;
   --grab: url(./cursors/grab.svg) 16 14, url(./cursors/grab.png) 16 14, grab;
   --grabbing: url(./cursors/grabbing.svg) 16 14, url(./cursors/grabbing.png) 16 14, grabbing;
