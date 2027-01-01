@@ -1,0 +1,49 @@
+# Running your own copy
+
+## Put it online
+
+1. `npx wrangler login`
+2. `npx wrangler d1 create time-capsule-2027-eu --jurisdiction eu`, then add the `database_id` it prints to `wrangler.jsonc`
+3. In Resend, add the domain `mail.srnk1.eu`, copy its DNS records to Cloudflare, and create an API key that can only send
+4. Copy `.env.example` to `.env.local` and fill in your name and contact address, which the legal pages show
+5. `npm run deploy`
+6. `npx wrangler secret put RESEND_API_KEY`
+
+To use another domain, change `routes`, `SITE_URL` and `MAIL_FROM` in `wrangler.jsonc`, the addresses in `src/year.ts`, and the share image address in `index.html`. `YEAR` in these places is filled in by the server.
+
+Protect the Cloudflare account with two-factor sign-in. Whoever gets into it can change the code people are served.
+
+## Email
+
+Resend's free plan sends 100 emails a day. Opening-day emails that hit the limit are retried until they go out.
+
+`public/email-logo.svg` is the BIMI version and `brand/email-logo.png` is for uploading to Google or Apple. Mail providers decide whether to show it.
+
+## When the year changes
+
+Nobody has to do anything. On December 31 at 12:00 UTC, when that year's jars open, the titles, dates, link preview and emails move on to the next year (`src/year.ts`). The address stays the same. Preview pictures are ready up to 2036. For more, raise `LAST` in `src/year.ts` and run `node scripts/share.mjs`.
+
+## The old address
+
+The site started at `2027.srnk1.eu`. Links to it lead to the same jar at `jar.srnk1.eu`. Browsers keep keys per address, so jar and account links open at the old address for a moment and bring that browser's keys along (`src/move.ts`). The keys travel after the `#`, so the server never sees them.
+
+## If the time lock has to go
+
+- To stop locking new answers, set `TIME_LOCK` to `false` in `src/api.ts` and deploy. Answers locked earlier still open.
+- If drand stops working, each author's browser keeps the key to their own answers. A day after opening, it shares them with the group again without the lock, the next time the author visits. Answers from people who never come back, or lost their browser data and personal link, stay locked.
+- To undo a whole release, run `npx wrangler rollback`. It does not undo database changes.
+
+## Visitor numbers
+
+```sh
+npm run funnel          # last 30 days
+npm run funnel -- 7     # last 7 days
+```
+
+Shows how often each step is reached, how often people leave there, errors, where they came from, and phone or desktop. The site stores daily totals only (`src/steps.ts`), with no visitor ids, addresses or jar ids. Anyone can send made-up counts, so treat the numbers as a guide.
+
+The same numbers are at `/stats` for whoever signs in with the address in the `OWNER_EMAIL` secret (`npx wrangler secret put OWNER_EMAIL`). That page can also delete a reported jar.
+
+## Legal
+
+The public pages are in `src/Legal.tsx`. Internal records and what to do about reports, data requests and leaks are in [legal.md](legal.md).
