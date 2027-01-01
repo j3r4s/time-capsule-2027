@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import createGlobe from 'cobe';
 import gsap from 'gsap';
-import { calm, day, OPENS } from './api.ts';
+import { calm, OPENING_DAY, YEAR } from './api.ts';
+import { opening } from './year.ts';
 
 const CITIES: { name: string; at: [number, number]; zone: string }[] = [
   { name: 'Los Angeles', at: [34.05, -118.24], zone: 'America/Los_Angeles' },
@@ -13,7 +14,7 @@ const CITIES: { name: string; at: [number, number]; zone: string }[] = [
   { name: 'Tokyo', at: [35.68, 139.69], zone: 'Asia/Tokyo' },
   { name: 'Auckland', at: [-36.85, 174.76], zone: 'Pacific/Auckland' },
 ];
-const opensIn = (zone: string) => new Date(OPENS).toLocaleString('en', { timeZone: zone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const opensIn = (zone: string) => new Date(opening(YEAR)).toLocaleString('en', { timeZone: zone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const face = ([lat, lng]: [number, number]) => ({ phi: -Math.PI / 2 - (lng * Math.PI) / 180, theta: (lat * Math.PI) / 180 * 0.7 });
 // Starts on the visitor's own side of the world, guessed from their clock.
 const nearest = () => {
@@ -56,7 +57,7 @@ export default function Globe() {
     <section className="world">
       <div>
         <h2>Everyone opens it at the same time</h2>
-        <p>Jars open at 12:00 UTC. Pick a city to see what time that is there on {day(OPENS)}.</p>
+        <p>Jars open at 12:00 UTC. Pick a city to see what time that is there on {OPENING_DAY}.</p>
         <ul className="cities">
           {CITIES.map((c, i) => (
             <li key={c.name}><button type="button" aria-pressed={i === city} onClick={() => go(i)}><span>{c.name}</span><span className="num">{opensIn(c.zone)}</span></button></li>

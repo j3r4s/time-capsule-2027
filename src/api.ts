@@ -138,10 +138,11 @@ export async function fetchJar(id: string): Promise<Capsule> {
   return { ...status, ...jar, entries, stuck };
 }
 
-export const day = (ms: number) => new Date(ms).toLocaleDateString('en', { month: 'long', day: 'numeric', year: 'numeric' });
+export const day = (ms: number, timeZone?: string) => new Date(ms).toLocaleDateString('en', { month: 'long', day: 'numeric', year: 'numeric', timeZone });
 // Each year has its own address, so the address says which year this page is about. On a computer running it locally, the clock does.
 export const YEAR = Number(/^(\d{4})\./.exec(globalThis.location?.hostname ?? '')?.[1]) || yearAt(Date.now());
-export const OPENS = opening(YEAR);
+// Always named by the same date, even where noon UTC is already the next day.
+export const OPENING_DAY = day(opening(YEAR), 'UTC');
 export const siteOf = (year: number) => location.origin.replace(/\/\/\d{4}\./, `//${year}.`);
 export const COLORS = 8;
 // The server picks a color for each entry, so everyone in the group sees the same one.

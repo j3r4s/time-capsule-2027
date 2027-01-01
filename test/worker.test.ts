@@ -266,6 +266,8 @@ test('opening emails go out once, only on opening day, and respect opt-outs', as
   now = OPEN - 1; await worker.scheduled({} as any, env);
   assert.equal(mails.length, 0);
   now = OPEN; mailStatus = 429; await worker.scheduled({} as any, env);
+  // A sender Resend does not accept yet must not cost anyone their email either.
+  mailStatus = 403; await worker.scheduled({} as any, env);
   mailStatus = 200;
   await worker.scheduled({} as any, env); await worker.scheduled({} as any, env);
   assert.deepEqual(mails.map((m) => m.to), ['sam@example.com']);
@@ -703,6 +705,7 @@ test('pages follow the year, and old jars stay where their keys are', async () =
     assert.equal(page.status, 200, path);
     assert.match(page.html, /What will 2027 do/);
   }
+  assert.equal((await get(`${SITE}/`)).headers.get('referrer-policy'), null);
   home = await get(`${NEXT}/`);
   assert.match(home.html, /What will 2028 do/);
   assert.match(home.html, /2028\.srnk1\.eu\/share\/2028\.png/);
@@ -719,6 +722,7 @@ test('the next year takes new jars, and last year\'s address keeps working', asy
   now = LOCK;
   assert.match((await call('POST', '/api/capsules', { data, openAt: OPEN })).body.error, /too late to make a jar for 2027/);
   now = OPEN;
+  assert.match((await call('POST', '/api/capsules', { data, openAt: opening(2028) })).body.error, /Reload this page to make a jar for 2028/);
   const made = await call('POST', '/api/capsules', { data, openAt: opening(2028) }, { site: NEXT });
   assert.equal(made.status, 201);
   const jar = (await call('GET', `/api/capsules/${made.body.id}`, undefined, { site: NEXT, token: made.body.ownerToken })).body;
@@ -740,7 +744,9 @@ test('emails carry the right year and link to the right address', async () => {
   assert.match(mails[0].subject, /2027/);
   assert.match(mails[0].text, /https:\/\/2027\.srnk1\.eu\/account/);
   assert.doesNotMatch(mails[0].html + mails[0].headers['List-Unsubscribe'], /2028/);
-  assert.equal((await call('GET', '/api/me', undefined, { cookie })).body?.jars[0].year ?? 2027, 2027);
+  const later = await signIn('a@example.com');
+  await call('POST', '/api/capsules', { data: await sealJar(newKey(), 'x', ['q'], opening(2028)), openAt: opening(2028) }, { cookie: later, site: 'https://2028.srnk1.eu' });
+  assert.deepEqual((await call('GET', '/api/me', undefined, { cookie: later })).body.jars.map((j: any) => j.year).sort(), [2027, 2028]);
   mails = [];
   assert.equal((await call('POST', '/api/auth/request', { email: 'b@example.com' }, { site: 'https://2028.srnk1.eu' })).status, 200);
   assert.equal(mails[0].from, 'The 2028 jar <jar2028@mail.srnk1.eu>');

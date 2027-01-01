@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import gsap from 'gsap';
 import Lenis from 'lenis';
-import { api, calm, COLORS, claimSaved, day, fetchJar, paperColor, jarLink, NoKey, OPENS, personalLink, readJar, saved, sealEntry, sealJar, siteOf, tokens, YEAR, type Account, type Capsule, type Entry } from './api.ts';
+import { api, calm, COLORS, claimSaved, day, fetchJar, paperColor, jarLink, NoKey, OPENING_DAY, personalLink, readJar, saved, sealEntry, sealJar, siteOf, tokens, YEAR, type Account, type Capsule, type Entry } from './api.ts';
 import { forgetVault, PASSWORD_MIN, setVaultPassword, syncVault, unlockVault, type Vault } from './vault.ts';
 import { failed, go, seen, watchExits } from './track.ts';
 import { newKey } from './crypto.ts';
@@ -48,7 +48,7 @@ function Shell({ children, me }: { children: ReactNode; me: Account | null | und
         {me !== undefined && <a href="/account">{me ? 'My jars' : 'Sign in'}</a>}
       </header>
       <main>{children}</main>
-      <footer className="foot"><nav aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/report">Report a jar</a></nav><span>Most jars open {day(OPENS)}</span></footer>
+      <footer className="foot"><nav aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/report">Report a jar</a></nav><span>Most jars open {OPENING_DAY}</span></footer>
     </>
   );
 }
@@ -99,7 +99,7 @@ function Home() {
         <div className="digits b" aria-hidden="true"><span>{String(YEAR).slice(2)}</span></div>
         <div className="words do" aria-hidden="true">do to your<span> friends?</span></div>
         <div className="words friends" aria-hidden="true">friends?</div>
-        <p className="lead">Everyone drops in a guess. On {day(OPENS)} you open the jar and see who was right.</p>
+        <p className="lead">Everyone drops in a guess. On {OPENING_DAY} you open the jar and see who was right.</p>
         <div className="go"><a className="button" href="/new">Make a jar</a><p className="small">It’s free and you don’t need an account</p></div>
         <Jar slips={notes} closed label="Example predictions" onOpen={(id) => setOpen(notes.find((n) => n.id === id)!)} />
       </section>
@@ -108,7 +108,7 @@ function Home() {
       <Suspense fallback={<div className="world-wait" />}><Globe /></Suspense>
       <section className="last">
         <h2>Make one before the year gets going</h2>
-        <p>You can add predictions until {day(closing(YEAR))}.</p>
+        <p>You can add predictions until {day(closing(YEAR), 'UTC')}.</p>
         <a className="button" href="/new">Make a jar</a>
       </section>
     </>
@@ -150,7 +150,7 @@ function NewJar() {
       </fieldset>
       <label htmlFor="opens">When should it open?</label>
       <input id="opens" type="date" value={date} min={new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)} max={`${YEAR + 1}-12-31`} required onChange={(e) => setDate(e.target.value)} aria-describedby="opens-hint" />
-      <p className="hint" id="opens-hint">Jars are meant to open on {day(OPENS)}, so keep that date unless you have a reason to change it. You can’t move it later, because everyone’s answers are locked to it.</p>
+      <p className="hint" id="opens-hint">Jars are meant to open on {OPENING_DAY}, so keep that date unless you have a reason to change it. You can’t move it later, because everyone’s answers are locked to it.</p>
       {error}
       <button className="button" disabled={busy}>Make the jar</button>
       <p className="small">You choose who gets in. We can’t read the name or the questions, because your browser encrypts them first. You have to be 16 or older, and by making a jar you accept the <a href="/terms">terms</a>.</p>
@@ -353,7 +353,7 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
         <h1 tabIndex={-1} className={justSealed ? undefined : 'written'}>{justSealed ? 'Your predictions are in' : c.title}</h1>
         {joining ? (
           <>
-            <p className="lead">{owner && !inside.length ? 'Your jar is ready. Add your own predictions, then send the link to your group.' : `${inside.length ? `${people} already in. ` : ''}Add your predictions for 2027. The jar opens on ${day(c.openAt)}.`}</p>
+            <p className="lead">{owner && !inside.length ? 'Your jar is ready. Add your own predictions, then send the link to your group.' : `${inside.length ? `${people} already in. ` : ''}Add your predictions for ${YEAR}. The jar opens on ${day(c.openAt)}.`}</p>
             {owner && <Waiting c={c} reload={load} />}
             <Join c={c} asOwner={owner} onSealed={onSealed} />
           </>
@@ -443,7 +443,7 @@ function JarPassword({ me, vault, sync }: { me: Account; vault: Vault; sync: () 
     <form className="jar-password" onSubmit={(e) => { e.preventDefault(); void run(async () => { await (unlocking ? unlockVault(me.email, password) : setVaultPassword(me.email, password, asking || 'new')); await sync(); setPassword(''); setAsking(''); }); }}>
       <h2>{unlocking ? 'Enter your jar password' : status === 'none' ? 'Open your jars on any device' : 'Choose a new jar password'}</h2>
       {unlocking ? <p>It unlocks your jars in this browser. You only need to do this once here.</p>
-        : asking === 'forgot' ? <p>{lost ? `This browser can open ${here} of your ${me.jars.length} jars. The other ${lost === 1 ? 'one' : lost} will need ${lost === 1 ? 'its' : 'their'} link again, so do this on a device that opens them all if you can.` : 'This browser can open all your jars, so you won’t lose any.'}</p>
+        : asking === 'forgot' ? <p>{lost ? `This browser can open ${here} of your ${me.jars.length} jars. The other ${lost === 1 ? 'one' : lost} will need ${lost === 1 ? 'its' : 'their'} link again, so do this on a device that opens them all if you can.${me.jars.some((j) => j.year !== YEAR && !saved.get(j.id).key) ? ' Jars from another year may still open at their own address.' : ''}` : 'This browser can open all your jars, so you won’t lose any.'}</p>
         : asking === 'change' ? <p>Your other devices will ask for the new password once.</p>
         : <p>Choose a jar password. After that, signing in and entering it opens your jars on any phone or computer, and you don’t need to keep personal links.</p>}
       {status === 'none' && gap && <p>{gap}</p>}
@@ -466,8 +466,8 @@ function JarRow({ jar, vault }: { jar: Account['jars'][number]; vault: Vault | u
   useEffect(() => { const { key } = saved.get(jar.id); if (key) readJar(key, jar.data).then((j) => setTitle(j.title), () => {}); }, [jar, vault]);
   return (
     <li>{title ? <a href={`/c/${jar.id}`}>{title}</a>
-      // Browsers keep keys per address, so a jar from an earlier year may only open where it was made.
-      : jar.year < YEAR && vault?.status !== 'locked' ? <a href={`${siteOf(jar.year)}/c/${jar.id}`}>Open your {jar.year} jar at its old address</a>
+      // Browsers keep keys per address, so a jar from another year may only open where it was made.
+      : jar.year !== YEAR ? <span className="no-key">{vault?.status === 'locked' && 'Enter your jar password, or '}<a href={`${siteOf(jar.year)}/c/${jar.id}`}>{vault?.status === 'locked' ? 'open' : 'Open'} your {jar.year} jar at its own address</a></span>
       : <span className="no-key">{vault?.status === 'locked' ? 'Enter your jar password to open this jar.' : 'This device doesn’t have the key to this jar yet. Open the jar’s link here once, and its name will show up.'}</span>}
       {jar.owner && <span>{jar.waiting ? `${jar.waiting} waiting to join` : `${jar.people} in, made by you`}</span>}</li>
   );

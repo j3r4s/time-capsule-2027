@@ -33,7 +33,7 @@ class HttpError extends Error {
 }
 class MailError extends Error {
   retry: boolean;
-  constructor(status: number, name: string) { super(`Resend ${status} ${name}`); this.retry = status === 429 || status >= 500; }
+  constructor(status: number, name: string) { super(`Resend ${status} ${name}`); this.retry = [401, 403, 429].includes(status) || status >= 500; }
 }
 
 function secret(bytes: number) {
@@ -295,10 +295,12 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     throw new HttpError(405, 'Not supported.');
   }
 
-  async function createCapsule(req: Request, env: Env, user: User | null): Promise<Result> {
+  async function createCapsule(req: Request, env: Env, user: User | null, site: number): Promise<Result> {
     const body = await readJson(req);
     const data = sealed(body.data, LIMITS.data), openAt = body.openAt;
     const now = clock(), year = yearAt(now), closes = closing(year), local = env.SITE_URL.startsWith('http://localhost:');
+    // A page left open since last year would keep the key at last year's address.
+    if (site !== year) throw new HttpError(403, `The new year has started. Reload this page to make a jar for ${year}.`);
     if (now >= closes) throw new HttpError(403, `It is too late to make a jar for ${year}.`);
     // Noon UTC only, so jars share a few unlock values. Local tests may open sooner.
     if (typeof openAt !== 'number' || !Number.isSafeInteger(openAt) || openAt > opening(year + 1) || (!local && (openAt < now + DAY || openAt % DAY !== DAY / 2))) {
@@ -367,7 +369,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     const user = await currentUser(req, env);
     if (path === '/api/me' || path.startsWith('/api/me/')) return account(req, env, path, user);
     if (path.startsWith('/api/owner/')) return ownerOnly(req, env, url, user);
-    if (path === '/api/capsules' && req.method === 'POST') return createCapsule(req, env, user);
+    if (path === '/api/capsules' && req.method === 'POST') return createCapsule(req, env, user, year!);
 
     const [, id, action, entryId, change] = path.match(/^\/api\/capsules\/([\w-]+)(?:\/(entries|lock)(?:\/([\w-]+)(?:\/(approve|release))?)?)?$/) ?? [];
     if (!id) throw new HttpError(404, 'Not found.');
@@ -418,8 +420,9 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
   async function page(env: Env, url: URL) {
     const now = clock(), year = yearOf(env, url, now), current = yearAt(now);
     // Earlier years keep their address, because browsers store the keys to jars per address. Only the start moves on.
+    // The pages' referrer rule is left out here, because it would hide where a visitor came from.
     if (!year || (year < current && /^\/(new\/?)?$/.test(url.pathname))) {
-      return new Response(null, { status: 302, headers: { ...HEADERS, Location: fill(env.SITE_URL, current) + url.pathname + url.search, 'Cache-Control': 'no-store' } });
+      return new Response(null, { status: 302, headers: { 'Strict-Transport-Security': HEADERS['Strict-Transport-Security'], Location: fill(env.SITE_URL, current) + url.pathname + url.search, 'Cache-Control': 'no-store' } });
     }
     const file = await env.ASSETS.fetch(new Request(new URL('/', url)));
     return new Response(fill(await file.text(), year), {
@@ -450,7 +453,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         });
       } catch (err) {
         logError('opening_mail_failed', err);
-        // Quota, outage or timeout: try again next run. A rejected address is not retried.
+        // Quota, outage, timeout, or a key or domain Resend does not accept: try again next run. A rejected address is not retried.
         if (!(err instanceof MailError) || err.retry) {
           await env.DB.batch(jars.map((j) => env.DB.prepare('DELETE FROM reminders WHERE user_id = ? AND capsule_id = ?').bind(u.id, j.capsule_id)));
           break;
