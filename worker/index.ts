@@ -134,7 +134,8 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
   // Jars and predictions stay with their groups. Whoever holds their tokens can add them to an account again.
   const removeUser = (env: Env, id: string) => [
     env.DB.prepare('UPDATE capsules SET user_id = NULL WHERE user_id = ?').bind(id),
-    env.DB.prepare('UPDATE entries SET user_id = NULL WHERE user_id = ?').bind(id),
+    // Predictions stay with the group. The city goes with the account.
+    env.DB.prepare('UPDATE entries SET user_id = NULL, place = NULL WHERE user_id = ?').bind(id),
     ...['sessions', 'vaults', 'passkeys', 'challenges'].map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(id)),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id),
   ];
@@ -378,8 +379,6 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         // Otherwise signing in and deleting the account over and over could use up everyone's sign-in emails.
         // Links to an address that was never confirmed belong to whoever reads its mail, so they are left alone.
         env.DB.prepare("UPDATE login_tokens SET email = '', expires_at = 0 WHERE email = ? AND ? = 1").bind(user.email, user.confirmed),
-        // Predictions stay with the group, but where someone lives goes with them.
-        env.DB.prepare('UPDATE entries SET place = NULL WHERE user_id = ?').bind(user.id),
         ...removeUser(env, user.id),
       ]);
       return { status: 204, cookie: signedOut };

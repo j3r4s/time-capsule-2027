@@ -635,6 +635,11 @@ test('deleting an account takes the city along and leaves the predictions', asyn
   assert.equal((await call('DELETE', '/api/me', undefined, { cookie })).status, 204);
   assert.deepEqual((await env.DB.prepare('SELECT id FROM entries WHERE place IS NOT NULL').all()).results, [{ id: mia.id }]);
   assert.equal(await count('entries'), 2);
+  // The same when an account whose address was never confirmed is replaced by a new one.
+  await env.DB.batch([env.DB.prepare("INSERT INTO users (id, email, unsubscribe, created_at, confirmed) VALUES ('old', 'mia@example.com', 'u', ?, 0)").bind(now), env.DB.prepare("UPDATE entries SET user_id = 'old' WHERE id = ?").bind(mia.id)]);
+  await call('POST', '/api/auth/request', { email: 'mia@example.com' });
+  assert.equal((await call('POST', '/api/auth/verify', { token: linkToken(), confirm: true, reset: true })).status, 200);
+  assert.equal(await count('entries WHERE place IS NOT NULL'), 0);
 });
 
 test('the color migration spreads existing papers and changes nothing else', async () => {

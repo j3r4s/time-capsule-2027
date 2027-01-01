@@ -4,7 +4,7 @@ import gsap from 'gsap';
 import { calm, paperColor, type Entry } from './api.ts';
 import { drawTwine, middle, place, tie, type Spot, type View } from './twine.ts';
 
-type Person = Pick<Entry, 'id' | 'name' | 'color'> & { place: NonNullable<Entry['place']> };
+export type Person = Pick<Entry, 'id' | 'name' | 'color'> & { place: NonNullable<Entry['place']> };
 const SHOWN = 3, ZOOM = 1.25; // fills the round frame, and stays the same wherever people are
 
 // The group on a globe, tied together with string. Only people in the jar can see it.
@@ -84,7 +84,7 @@ export default function Together({ people }: { people: Person[] }) {
 
   return (
     <div className="together" ref={box} tabIndex={0} role="group" aria-label="Globe. Turn it with the left and right arrow keys."
-      onKeyDown={(e) => { const way = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0; if (way) { e.preventDefault(); view.current.phi += way * 0.2; redraw.current(true); } }}
+      onKeyDown={(e) => { const way = e.altKey || e.metaKey || e.ctrlKey || e.shiftKey ? 0 : e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0; if (way) { e.preventDefault(); view.current.phi += way * 0.2; redraw.current(true); } }}
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, phi: view.current.phi }; }}
       onPointerMove={(e) => { if (drag.current) { view.current.phi = drag.current.phi + (e.clientX - drag.current.x) / 180; redraw.current(true); } }}
       onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>

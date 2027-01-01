@@ -19,10 +19,12 @@ import '@fontsource/bagel-fat-one/latin-ext.css';
 import '@fontsource-variable/hanken-grotesk';
 import '@fontsource-variable/shantell-sans';
 import './style.css';
+import type { Person } from './Together.tsx';
 
 const Globe = lazy(() => import('./Globe.tsx'));
-// The jar must still work if the globe can't be loaded.
-const Together = lazy(() => import('./Together.tsx').catch(() => ({ default: (() => null) as unknown as typeof import('./Together.tsx').default })));
+// The jar must still work if the globe can't be loaded. Then the cities are a plain list.
+const PlainCities = ({ people }: { people: Person[] }) => <ul className="points">{people.map((p) => <li key={p.id}>{p.name}, {p.place.city}</li>)}</ul>;
+const Together = lazy<typeof PlainCities>(() => import('./Together.tsx').catch(() => ({ default: PlainCities })));
 const Stats = lazy(() => import('./Stats.tsx'));
 const STARTERS = ['Who moves away first?', 'Who gets a new job?', 'What are we all sick of?'];
 // Example notes for the home page: slip, question, prediction, who wrote it, when. Five of them fill the jar.
