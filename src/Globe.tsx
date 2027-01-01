@@ -48,6 +48,7 @@ export default function Globe() {
         markers: CITIES.map((c) => ({ location: c.at, size: 0.045 })), markerElevation: 0,
       });
     } catch { return; } // No WebGL: the list of times still says everything.
+    if (!canvas.current!.getContext('webgl2') && !canvas.current!.getContext('webgl')) globe.current = undefined; // cobe says nothing when it can't draw
     redraw.current = () => { globe.current?.update({ ...view.current }); string.current(); };
     return () => { redraw.current = () => {}; globe.current?.destroy(); globe.current = undefined; };
   // eslint-disable-next-line react-hooks/exhaustive-deps

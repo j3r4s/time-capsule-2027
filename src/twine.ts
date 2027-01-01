@@ -55,6 +55,7 @@ function strand([from, to]: [Spot, Spot], view: View, size: number, drawn: numbe
   return path;
 }
 export function drawTwine(svg: SVGSVGElement, links: [Spot, Spot][], pins: { at: Spot; className: string }[], view: View, size: number, drawn = 1) {
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
   const d = links.map((l, i) => strand(l, view, size, Math.max(0, Math.min(1, drawn * links.length - i)))).join('');
   for (const line of svg.querySelectorAll('.strand')) line.setAttribute('d', d);
   const g = svg.querySelector('g')!;
