@@ -32,7 +32,7 @@ before(async () => {
   proxy = await getPlatformProxy({ persist: false, configPath: new URL('../wrangler.jsonc', import.meta.url).pathname });
   const limiter = { limit: async () => ({ success: !limited }) };
   env = {
-    DB: proxy.env.DB, SITE_URL: SITE, MAIL_FROM: 'The YEAR jar <jarYEAR@mail.srnk1.eu>', RESEND_API_KEY: 'test-key', OWNER_EMAIL: 'boss@example.com',
+    DB: proxy.env.DB, SITE_URL: SITE, MAIL_FROM: `The YEAR jar <${SENDER}>`, RESEND_API_KEY: 'test-key', OWNER_EMAIL: 'boss@example.com',
     AUTH_LIMIT: limiter, WRITE_LIMIT: limiter, STATS_LIMIT: limiter,
     ASSETS: { fetch: async () => new Response(readFileSync(new URL('../index.html', import.meta.url), 'utf8')) },
   };
@@ -739,7 +739,7 @@ test('the next year takes new jars, and pages still open at the old address keep
 
 test('emails carry the right year and link to the right address', async () => {
   const cookie = await signIn('a@example.com');
-  assert.equal(mails[0].from, 'The 2027 jar <jar2027@mail.srnk1.eu>');
+  assert.equal(mails[0].from, `The 2027 jar <${SENDER}>`);
   await call('POST', '/api/capsules', { data: await sealJar(newKey(), 'x', ['q'], OPEN), openAt: OPEN }, { cookie });
   now = OPEN; mails = [];
   await worker.scheduled({} as any, env);
@@ -753,7 +753,7 @@ test('emails carry the right year and link to the right address', async () => {
   assert.deepEqual((await call('GET', '/api/me', undefined, { cookie: later })).body.jars.map((j: any) => j.old).sort(), [false, true]);
   mails = [];
   assert.equal((await call('POST', '/api/auth/request', { email: 'b@example.com' })).status, 200);
-  assert.equal(mails[0].from, 'The 2028 jar <jar2028@mail.srnk1.eu>');
+  assert.equal(mails[0].from, `The 2028 jar <${SENDER}>`);
   assert.ok(mails[0].text.includes(`${SITE}/signin#`));
   // A page still open at the old address has its keys there, so its link goes through there.
   assert.equal((await call('POST', '/api/auth/request', { email: 'c@example.com' }, { site: OLD_SITE })).status, 200);

@@ -1,6 +1,19 @@
 const INK = '#14286f', COBALT = '#2450d3', RED = '#d5341f', FONT = "'Hanken Grotesk','Avenir Next','Segoe UI',Arial,sans-serif";
 const SLIPS = ['#ffd84a', '#ffabc8', '#a6e4c6'];
 
+// The paper's torn sides, a soft uneven wave like on the site. Each number pair is how far a curve goes and how long it is,
+// in turns cutting into the paper and sticking out of it.
+// Gradients need no picture, and a mail app that can't draw them shows a straight edge.
+const WAVES = { left: [[4, 8], [3, 7], [2, 6], [4, 9], [5, 9], [3, 6], [3, 8], [4, 8]], right: [[3, 7], [4, 9], [5, 8], [2, 6], [3, 9], [4, 8], [4, 7], [3, 6]] };
+const torn = (side: 'left' | 'right') => {
+  let y = 0;
+  const curves = WAVES[side].map(([deep, long], i) => {
+    y += long;
+    return `radial-gradient(${deep}px ${long / 2}px at ${side === 'left' ? 5 : 9}px ${y - long / 2}px,${i % 2 ? '#ffffff' : COBALT} 88%,transparent)`;
+  });
+  return `<td width="14" bgcolor="#ffffff" style="width:14px;font-size:0;background-color:#ffffff;background-image:${curves.join(',')},linear-gradient(to ${side === 'left' ? 'right' : 'left'},${COBALT} 5px,transparent 5px);background-size:14px ${y}px"></td>`;
+};
+
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export type Mail = { subject: string; html: string; text: string };
@@ -17,8 +30,8 @@ function layout(p: Parts): Mail {
 <body style="margin:0;padding:0;background:${COBALT}">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${COBALT}"><tr><td align="center" style="padding:32px 16px 40px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:480px">
-<tr><td><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:0;line-height:12px">${gingham}</table></td></tr>
-<tr><td bgcolor="#ffffff" style="padding:30px 28px 28px;color:${INK};font:400 17px/26px ${FONT}">
+<tr><td colspan="3"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:0;line-height:12px">${gingham}</table></td></tr>
+<tr>${torn('left')}<td bgcolor="#ffffff" style="padding:30px 16px 28px;color:${INK};font:400 17px/26px ${FONT}">
 <h1 style="margin:0 0 14px;color:${INK};font:600 28px/34px ${FONT}">${e(p.heading)}</h1>
 ${p.body.map((s) => `<p style="margin:0 0 14px">${e(s)}</p>`).join('\n')}
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0"><tr><td bgcolor="#ffd84a" style="border-radius:8px"><a href="${e(p.url)}" style="display:inline-block;padding:14px 26px;color:${INK};font:600 18px/22px ${FONT};text-decoration:none">${e(p.action)}</a></td></tr></table>
@@ -26,7 +39,7 @@ ${p.body.map((s) => `<p style="margin:0 0 14px">${e(s)}</p>`).join('\n')}
 <p style="margin:0 0 20px;font-size:15px;line-height:22px">${e(p.note)}${p.unsubscribe ? ` <a href="${e(p.unsubscribe)}" style="color:${INK}">Stop these emails</a>` : ''}</p>
 <div>${slips}</div>
 <p style="margin:20px 0 0;padding-top:16px;border-top:1px solid #c9d2ee;color:#4a5a96;font-size:14px;line-height:21px">${e(about)}<br><a href="${site.origin}" style="color:#4a5a96">${site.host}</a> and <a href="${site.origin}/privacy" style="color:#4a5a96">how we handle your data</a></p>
-</td></tr></table></td></tr></table></body></html>`;
+</td>${torn('right')}</tr></table></td></tr></table></body></html>`;
   const text = [p.heading, ...p.body, `${p.action}: ${p.url}`, p.note, p.unsubscribe && `Stop these emails: ${p.unsubscribe}`, `${about}\n${site.origin}`].filter(Boolean).join('\n\n');
   return { subject: p.subject, html, text };
 }

@@ -2,8 +2,8 @@
 export const SITE = 'https://jar.srnk1.eu';
 // Where the site lived until January 1, 2027. Links to it still work, see src/move.ts.
 export const OLD_SITE = 'https://2027.srnk1.eu';
-// Has to match MAIL_FROM in wrangler.jsonc.
-export const SENDER = 'jarYEAR@mail.srnk1.eu';
+// Stays the same every year, so mail apps and contacts keep recognizing it. Has to match MAIL_FROM in wrangler.jsonc.
+export const SENDER = 'jar@mail.srnk1.eu';
 export const MOVED = Date.UTC(2027, 0, 2);
 // Every year from FIRST to LAST has a link preview picture in public/share (scripts/share.mjs).
 export const FIRST = 2027, LAST = 2036;

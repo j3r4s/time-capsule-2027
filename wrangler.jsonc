@@ -19,7 +19,7 @@
   "vars": {
     "SITE_URL": "https://jar.srnk1.eu",
     // The name before the @ follows the year. The domain stays, because mail from a brand new one tends to land in spam.
-    "MAIL_FROM": "The YEAR jar <jarYEAR@mail.srnk1.eu>"
+    "MAIL_FROM": "The YEAR jar <jar@mail.srnk1.eu>"
   },
   "d1_databases": [{ "binding": "DB", "database_name": "time-capsule-2027-eu", "database_id": "81531e39-15c7-4257-81db-0566e6ed1af5", "migrations_dir": "migrations" }],
   "ratelimits": [
