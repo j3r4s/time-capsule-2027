@@ -2,10 +2,11 @@ import { isKey, newKey, random, seal, unseal } from './crypto.ts';
 import { lock, unlock } from './timelock.ts';
 import { opening, yearAt } from './year.ts';
 
-export type Entry = { id: string; name: string; mine: boolean; approved: boolean; color: number; mark?: number; answers?: string[] | null };
+export type Entry = { id: string; name: string; mine: boolean; approved: boolean; color: number; mark?: number; place?: Place | null; answers?: string[] | null };
+export type Place = { city: string; at: [number, number] };
 type Status = { id: string; lockAt: number; openAt: number; now: number; locked: boolean; opened: boolean; owner: boolean; member: boolean; mark?: number };
 export type Capsule = Status & { title: string; questions: string[]; entries: Entry[]; stuck: boolean };
-type Sealed = Status & { data: string; beacon?: string | null; entries: { id: string; name: string; mine: boolean; approved: boolean; color: number; mark?: number; answers?: string; released?: string | null }[] };
+type Sealed = Status & { data: string; beacon?: string | null; entries: { id: string; name: string; mine: boolean; approved: boolean; color: number; mark?: number; place?: string | null; answers?: string; released?: string | null }[] };
 export type Account = { email: string; remind: boolean; confirmed: boolean; fresh: boolean; passkeys: { id: string; at: number; opens: boolean }[]; runsSite?: boolean; paper?: number | null; jars: { id: string; data: string; old: boolean; owner: boolean; entries: string[]; people?: number; waiting?: number }[] };
 // `spares` are keys to this account's own answers that were written on other devices, by entry id.
 export type Saved = { key?: string; ownerToken?: string; entryId?: string; entryToken?: string; recovery?: string; spares?: Record<string, string> };
@@ -77,6 +78,13 @@ export async function sealEntry(key: string, id: string, name: string, answers: 
   const value = TIME_LOCK ? { name: who, lock: await lock(recovery, openAt), box: await seal(recovery, `${id}/locked`, inside, 1024) } : inside;
   return { recovery, body: { id: random(9), token: random(32), name: await seal(key, `${id}/name`, who, 256), answers: await seal(key, `${id}/answers`, value, 1024) } };
 }
+// Where someone lives, if they want the group to know. Sealed like their name, so only people in the jar can read it.
+export const sealPlace = (key: string, id: string, place: Place) => seal(key, `${id}/place`, place, 256);
+export async function readPlace(key: string, id: string, sealed?: string | null): Promise<Place | null> {
+  const v = sealed ? await unseal(key, `${id}/place`, sealed).catch(() => null) as { city?: unknown; at?: unknown } | null : null;
+  const city = words(v?.city, 40), at = Array.isArray(v?.at) ? v.at.map(Number) : [];
+  return city && at.length === 2 && Math.abs(at[0]) <= 90 && Math.abs(at[1]) <= 180 ? { city, at: [at[0], at[1]] } : null;
+}
 class StillLocked extends Error {}
 export class NoKey extends Error {}
 export async function readAnswers(key: string, id: string, name: string, e: { answers: string; released?: string | null }, beacon?: string | null, recovery?: string): Promise<string[]> {
@@ -119,7 +127,8 @@ export async function fetchJar(id: string): Promise<Capsule> {
   let stuck = false;
   const entries = await Promise.all(raw.entries.map(async (e): Promise<Entry> => {
     const name = await unseal(key, `${id}/name`, e.name).then((n) => words(n, 30), () => null) ?? 'Unreadable name';
-    if (!e.answers) return { ...e, name, answers: undefined };
+    const place = await readPlace(key, e.id, e.place);
+    if (!e.answers) return { ...e, name, place, answers: undefined };
     const spare = e.mine ? (e.id === own.entryId && own.recovery) || own.spares?.[e.id] : undefined;
     try {
       const answers = await readAnswers(key, id, name, { answers: e.answers, released: e.released }, raw.beacon, spare);
@@ -128,10 +137,10 @@ export async function fetchJar(id: string): Promise<Capsule> {
       if (spare && !raw.beacon && !e.released && Date.now() > jar.openAt + 86_400_000) {
         await api('POST', `/capsules/${id}/entries/${e.id}/release`, { answers: await seal(key, `${id}/released`, { name, answers }, 1024) }, tokens(id)).catch(() => {});
       }
-      return { ...e, name, answers: jar.questions.map((_, i) => answers[i] ?? 'No answer') };
+      return { ...e, name, place, answers: jar.questions.map((_, i) => answers[i] ?? 'No answer') };
     } catch (err) {
-      if (err instanceof StillLocked) { stuck = true; return { ...e, name, answers: undefined }; }
-      return { ...e, name, answers: null };
+      if (err instanceof StillLocked) { stuck = true; return { ...e, name, place, answers: undefined }; }
+      return { ...e, name, place, answers: null };
     }
   }));
   const { data: _, beacon: __, ...status } = raw;

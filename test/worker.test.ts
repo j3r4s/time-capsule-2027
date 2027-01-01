@@ -5,7 +5,7 @@ import { getPlatformProxy } from 'wrangler';
 import { createWorker } from '../worker/index.ts';
 
 import { newKey, random, seal, toBytes, toText } from '../src/crypto.ts';
-import { readAnswers, readJar, sealEntry, sealJar } from '../src/api.ts';
+import { readAnswers, readJar, readPlace, sealEntry, sealJar, sealPlace } from '../src/api.ts';
 import { forgetVault, passwordKey, passwordProof, setVaultPassword, signInWithPassword, signUp, syncVault, unlockVault, usePasskey } from '../src/vault.ts';
 import { roundFor } from '../src/drand.ts';
 import { closing, fill, FIRST, LAST, MOVED, OLD_SITE, opening, SENDER, SITE, yearAt } from '../src/year.ts';
@@ -36,7 +36,7 @@ before(async () => {
     AUTH_LIMIT: { limit: async () => { strict++; return { success: !limited }; } }, WRITE_LIMIT: limiter, STATS_LIMIT: limiter,
     ASSETS: { fetch: async () => new Response(readFileSync(new URL('../index.html', import.meta.url), 'utf8')) },
   };
-  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails', '0005_password_passkeys', '0006_confirmed', '0007_owner_paper'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('\n');
+  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails', '0005_password_passkeys', '0006_confirmed', '0007_owner_paper', '0008_places'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('\n');
   await env.DB.batch(sql.split(/;[ \t]*(?:\n|$)/).map((s) => s.trim()).filter(Boolean).map((s) => env.DB.prepare(s)));
 });
 after(() => proxy.dispose());
@@ -603,6 +603,29 @@ test('only the account that runs the site gets the special paper and lid, and ev
   env.OWNER_EMAIL = undefined;
   assert.ok(!('mark' in await see(own.id)));
   env.OWNER_EMAIL = 'boss@example.com';
+});
+
+test('a city is optional, only its owner can set it, and only the group can read it', async () => {
+  const { id, ownerToken } = await make(), mia = await entry(id, 'Mia'), leo = await entry(id, 'Leo'), other = await make();
+  for (const e of [mia, leo]) assert.equal((await call('POST', `/api/capsules/${id}/entries`, e)).status, 201);
+  assert.equal((await call('POST', `/api/capsules/${id}/entries/${mia.id}/approve`, undefined, { token: ownerToken })).status, 204);
+  const place = await sealPlace(key, mia.id, { city: 'Timbuktu-secret', at: [16.77, -3.01] }), path = `/api/capsules/${id}/entries/${mia.id}/place`;
+  for (const opts of [{}, { token: leo.token }, { token: ownerToken }]) assert.equal((await call('PUT', path, { place }, opts)).status, 403);
+  assert.equal((await call('PUT', path, { place }, { token: mia.token, origin: 'https://evil.example' })).status, 403);
+  assert.equal((await call('PUT', `/api/capsules/${other.id}/entries/${mia.id}/place`, { place }, { token: mia.token })).status, 403);
+  for (const bad of ['Timbuktu', { city: 'x' }, undefined, 'A'.repeat(401)]) assert.equal((await call('PUT', path, { place: bad }, { token: mia.token })).status, 400);
+  assert.equal((await call('PUT', path, { place }, { token: mia.token })).status, 204);
+  const stored = JSON.stringify((await env.DB.prepare('SELECT * FROM entries').all()).results);
+  assert.ok(stored.includes(place) && !stored.includes('Timbuktu'));
+  const seenBy = async (opts: Opts) => JSON.stringify((await call('GET', `/api/capsules/${id}`, undefined, opts)).body).includes(place);
+  assert.deepEqual([await seenBy({}), await seenBy({ token: leo.token }), await seenBy({ token: ownerToken }), await seenBy({ token: mia.token })], [false, false, true, true]);
+  assert.deepEqual(await readPlace(key, mia.id, place), { city: 'Timbuktu-secret', at: [16.77, -3.01] });
+  // Not readable as someone else's, with another key, or when it isn't a real place.
+  assert.equal(await readPlace(key, leo.id, place), null);
+  assert.equal(await readPlace(newKey(), mia.id, place), null);
+  for (const odd of [{ city: 'x', at: [91, 0] }, { city: 'x', at: [0, 'y'] }, { city: '', at: [0, 0] }, { city: 5 }, null]) assert.equal(await readPlace(key, mia.id, await sealPlace(key, mia.id, odd as any)), null);
+  assert.equal((await call('PUT', path, { place: null }, { token: mia.token })).status, 204);
+  assert.equal(await count('entries WHERE place IS NOT NULL'), 0);
 });
 
 test('the color migration spreads existing papers and changes nothing else', async () => {

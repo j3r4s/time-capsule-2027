@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import gsap from 'gsap';
 import Lenis from 'lenis';
-import { api, calm, COLORS, claimSaved, day, fetchJar, paperColor, jarLink, NoKey, OPENING_DAY, personalLink, readJar, saved, sealEntry, sealJar, tokens, YEAR, type Account, type Capsule, type Entry } from './api.ts';
+import { api, calm, COLORS, claimSaved, day, fetchJar, paperColor, jarLink, NoKey, OPENING_DAY, personalLink, readJar, saved, sealEntry, sealJar, sealPlace, tokens, YEAR, type Account, type Capsule, type Entry, type Place } from './api.ts';
 import { forgetVault, PASSWORD_MIN, setVaultPassword, signInWithPassword, signUp, syncVault, unlockVault, type Vault } from './vault.ts';
 import { addPasskey, canPasskey, signInWithPasskey } from './passkey.ts';
 import { failed, go, seen, watchExits } from './track.ts';
@@ -21,6 +21,7 @@ import '@fontsource-variable/shantell-sans';
 import './style.css';
 
 const Globe = lazy(() => import('./Globe.tsx'));
+const Together = lazy(() => import('./Together.tsx'));
 const Stats = lazy(() => import('./Stats.tsx'));
 const STARTERS = ['Who moves away first?', 'Who gets a new job?', 'What are we all sick of?'];
 // Example notes for the home page: slip, question, prediction, who wrote it, when. Five of them fill the jar.
@@ -255,6 +256,42 @@ function Waiting({ c, reload }: { c: Capsule; reload: () => Promise<void> }) {
 
 type VaultProps = { me: Account | null | undefined; vault: Vault | undefined; sync: () => Promise<Vault> };
 
+// Optional, and asked only once someone is in the jar, so joining stays as short as it was.
+function Where({ c, reload }: { c: Capsule; reload: () => Promise<void> }) {
+  const mine = c.entries.find((e) => e.mine && e.approved), people = c.entries.filter((e) => e.approved && e.place) as (Entry & { place: Place })[];
+  const [cities, setCities] = useState<string[]>([]);
+  const [typed, setTyped] = useState('');
+  const [asking, setAsking] = useState(false);
+  const { busy, run, error } = useTask();
+  if (!mine && !people.length) return null;
+  const save = (place: Place | null) => run(async () => {
+    await api('PUT', `/capsules/${c.id}/entries/${mine!.id}/place`, { place: place && await sealPlace(saved.get(c.id).key!, mine!.id, place) }, tokens(c.id));
+    await reload(); setAsking(false); setTyped('');
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void run(async () => {
+      const city = (await import('./cities.ts')).findCity(typed);
+      if (!city) throw new Error('We don’t know that city. Pick the nearest one from the list.');
+      await save({ city: city.name, at: city.at });
+    });
+  };
+  return (
+    <section className="where">
+      <h2>{people.length ? 'Where everyone is' : 'Tie your group together'}</h2>
+      {people.length > 0 && <Suspense fallback={<div className="together" />}><Together people={people} /></Suspense>}
+      {mine?.place && !asking ? <p>You’re in {mine.place.city}. <button type="button" className="quiet" onClick={() => setAsking(true)}>Change it</button> <button type="button" className="quiet" disabled={busy} onClick={() => save(null)}>Take it off</button></p>
+        : mine && <form onSubmit={submit}>
+          <label htmlFor="city">{people.length ? 'Your city' : 'Add your city, and a string ties you to everyone who adds theirs'}</label>
+          <div className="row"><input id="city" list="cities" value={typed} required maxLength={60} autoComplete="off" placeholder="Bratislava" onFocus={() => void import('./cities.ts').then((m) => setCities(m.CITIES.map((x) => x.full)))} onChange={(e) => setTyped(e.target.value)} /><button className="button" disabled={busy}>Add it</button></div>
+          <datalist id="cities">{cities.map((x) => <option key={x} value={x} />)}</datalist>
+          <p className="small">Only people in this jar can see it.</p>
+        </form>}
+      {error}
+    </section>
+  );
+}
+
 function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
   const [c, setC] = useState<Capsule | null>(null);
   const [gone, setGone] = useState<{ text: string; noKey: boolean }>();
@@ -344,6 +381,7 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
           {c.questions.map((q, i) => (
             <section key={i} className="reveal"><h2 className="written">{q}</h2><ul>{inside.map((e) => <li key={e.id} className={`slip-open ${paperColor(e.color, e.mark)}`}><span className="hand">{e.answers ? e.answers[i] : e.answers === null ? 'This answer is damaged and can’t be read.' : 'Still locked'}</span><span>{e.name}</span></li>)}</ul></section>
           ))}
+          <Where c={c} reload={load} />
           {owner && <Waiting c={c} reload={load} />}
         </div>
       </div>
@@ -373,6 +411,7 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
             <p className="lead">{people} in the jar. It opens on {day(c.openAt)}.</p>
             <Countdown c={c} onOpen={load} />
             {c.locked ? <p>Nobody new can join this jar.{!isKept(c, vault) && ' Keep the link, because you need it on opening day.'}</p> : <><h2>Get everyone else in</h2><p>They can add predictions until {day(c.lockAt)}. The key to your jar is in the link, so only send it to your group. {owner ? 'You let' : 'Whoever made the jar lets'} each person in.</p><CopyLink label="Your jar’s link" link={jarLink(id, key)} title={c.title} /></>}
+            <Where c={c} reload={load} />
           </>
         )}
         {(entry || owner) && !joining && (

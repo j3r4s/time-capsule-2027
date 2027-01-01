@@ -4,7 +4,7 @@ import { counting, seen, setCounting } from './track.ts';
 
 // Full name and address of the person who runs the site, from .env.local. EU law requires them in the privacy policy.
 const OPERATOR: string = import.meta.env.VITE_OPERATOR ?? '';
-const CONTACT: string = import.meta.env.VITE_CONTACT ?? 'you@example.com', UPDATED = 'December 31, 2026', PRIVACY_UPDATED = 'January 1, 2027';
+const CONTACT: string = import.meta.env.VITE_CONTACT ?? 'you@example.com', UPDATED = 'December 31, 2026', PRIVACY_UPDATED = 'January 2, 2027';
 const who = OPERATOR ? `${OPERATOR}, a private person in Slovakia` : 'a private person in Slovakia';
 const Mail = () => <a href={`mailto:${CONTACT}`}>{CONTACT}</a>;
 
@@ -19,7 +19,7 @@ export function Privacy() {
     <Page step="privacy" title="Privacy" updated={PRIVACY_UPDATED}>
       <p>The {YEAR} jar is run by {who}, who is responsible for your data. Write to <Mail /> about anything on this page.</p>
       <h2>What we can’t read</h2>
-      <p>Your browser encrypts group names, questions, first names and answers before sending them. The key is the part of your jar’s link after the # sign, and browsers don’t send that part to us. If everyone in a group loses the link, we can’t open the jar for them.</p>
+      <p>Your browser encrypts group names, questions, first names, answers and the city you can add to a jar before sending them. The key is the part of your jar’s link after the # sign, and browsers don’t send that part to us. If everyone in a group loses the link, we can’t open the jar for them.</p>
       <p>If you choose a password, your account also keeps the keys to your jars. Your browser encrypts them first, in a way that only your password or one of your passkeys can undo. We never get the password. When you sign in with it, your browser sends us a proof made from it, which can’t open your jars. We can’t read the keys or tell you a password you forgot.</p>
       <h2>Who can read your answers, and when</h2>
       <p>Once the jar opens, the people its maker let in can read them. Before that nobody can, even with the link and a copy of our database. The answers are locked with drand, a public service run by about 20 organisations, which publishes the value that unlocks them on opening day.</p>

@@ -30,7 +30,7 @@ const HEADERS = {
 };
 
 type Capsule = { id: string; data: string; owner_hash: string; user_id: string | null; claimed: number; lock_at: number; open_at: number };
-type Entry = { id: string; name: string; answers: string; released: string | null; token_hash: string; user_id: string | null; claimed: number; approved: number; color: number };
+type Entry = { id: string; name: string; answers: string; released: string | null; token_hash: string; user_id: string | null; claimed: number; approved: number; color: number; place: string | null };
 type Viewer = { user: User | null; hashes: string[] };
 type User = { id: string; email: string; remind: number; confirmed: number; session: string; expires_at: number };
 type Passkey = { id: string; user_id: string; public_key: string; counter: number; wrapped: string | null; created_at: number };
@@ -174,7 +174,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       id: c.id, data: c.data, lockAt: c.lock_at, openAt: c.open_at, now, locked: now >= c.lock_at, opened, owner, member, ...mark(c),
       ...(opened && member && { beacon: await beacon(env, c.open_at) }),
       entries: results.filter((e) => owner || wrote(v, e) || (member && e.approved)).map((e) => ({
-        id: e.id, name: e.name, mine: wrote(v, e), approved: Boolean(e.approved), color: e.color, ...mark(e),
+        id: e.id, name: e.name, mine: wrote(v, e), approved: Boolean(e.approved), color: e.color, place: e.place, ...mark(e),
         ...(opened && member && e.approved && { answers: e.answers, released: e.released }),
       })),
     };
@@ -527,7 +527,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     if (path.startsWith('/api/owner/')) return ownerOnly(req, env, url, user);
     if (path === '/api/capsules' && req.method === 'POST') return createCapsule(req, env, user);
 
-    const [, id, action, entryId, change] = path.match(/^\/api\/capsules\/([\w-]+)(?:\/(entries|lock)(?:\/([\w-]+)(?:\/(approve|release))?)?)?$/) ?? [];
+    const [, id, action, entryId, change] = path.match(/^\/api\/capsules\/([\w-]+)(?:\/(entries|lock)(?:\/([\w-]+)(?:\/(approve|release|place))?)?)?$/) ?? [];
     if (!id) throw new HttpError(404, 'Not found.');
     const c = await findCapsule(env, id);
     const v: Viewer = { user, hashes: await heldHashes(req) };
@@ -561,6 +561,12 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         const answers = sealed((await readJson(req)).answers, LIMITS.answers);
         if (clock() < c.open_at) throw new HttpError(403, 'This jar is not open yet.');
         await env.DB.prepare('UPDATE entries SET released = ? WHERE id = ? AND released IS NULL').bind(answers, entryId).run();
+        return { status: 204 };
+      }
+      if (change === 'place' && req.method === 'PUT') {
+        if (!e || !wrote(v, e)) throw new HttpError(403, 'You can only change your own city.');
+        const { place } = await readJson(req);
+        await env.DB.prepare('UPDATE entries SET place = ? WHERE id = ?').bind(place === null ? null : sealed(place, LIMITS.name), entryId).run();
         return { status: 204 };
       }
       if (!change && req.method === 'DELETE') {
