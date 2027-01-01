@@ -6,7 +6,7 @@ import { closing, fill, MOVED, OLD_SITE, opening, yearAt } from '../src/year.ts'
 
 const MIN = 60_000, DAY = 86_400_000;
 // The server only sees ciphertext, so it can limit size but not content. Browsers check the content.
-const LIMITS = { data: 9_000, name: 400, answers: 14_000, people: 50, waiting: 100, body: 20_480, vault: 100_000, vaultBody: 102_400, wrapped: 400 };
+const LIMITS = { data: 9_000, name: 400, answers: 14_000, people: 50, waiting: 100, body: 20_480, newVault: 2_000, vault: 100_000, vaultBody: 102_400, wrapped: 400 };
 const COLORS = 8; // as many as src/style.css has papers
 const LOGIN_TTL = 15 * MIN, SESSION_TTL = 30 * DAY;
 const LOGINS_PER_EMAIL = 3; // per LOGIN_TTL
@@ -14,6 +14,7 @@ const LOGINS_PER_DAY = 80; // site-wide, to stay inside Resend's free 100 emails
 const JOIN_MAILS_PER_DAY = 15; // site-wide, so sign-in emails always fit in the same 100
 const JOIN_MAIL_PAUSE = 180 * MIN; // per person, because anyone with a jar's link can ask to join
 const TRIES = 10, TRIES_PAUSE = 15 * MIN; // wrong passwords per account. Email links and passkeys keep working.
+const LINK_TRIES = 30; // for someone who also holds a link we sent to the address, so others can't lock them out
 const FRESH = 60 * MIN; // how long after signing in someone may change how the account is signed in to
 const CHALLENGE_TTL = 5 * MIN, PASSKEYS = 10;
 const COOKIE = '__Host-session';
@@ -29,7 +30,7 @@ const HEADERS = {
 type Capsule = { id: string; data: string; owner_hash: string; user_id: string | null; lock_at: number; open_at: number };
 type Entry = { id: string; name: string; answers: string; released: string | null; token_hash: string; user_id: string | null; approved: number; color: number };
 type Viewer = { user: User | null; hashes: string[] };
-type User = { id: string; email: string; remind: number; session: string; expires_at: number };
+type User = { id: string; email: string; remind: number; confirmed: number; session: string; expires_at: number };
 type Passkey = { id: string; user_id: string; public_key: string; counter: number; wrapped: string | null; created_at: number };
 type Json = Record<string, unknown>;
 type Result = { status?: number; data?: unknown; cookie?: string };
@@ -114,7 +115,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
   async function currentUser(req: Request, env: Env) {
     const token = req.headers.get('cookie')?.split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
     if (!token) return null;
-    return env.DB.prepare('SELECT u.id, u.email, u.remind, s.hash AS session, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires_at > ?')
+    return env.DB.prepare('SELECT u.id, u.email, u.remind, u.confirmed, s.hash AS session, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires_at > ?')
       .bind(await sha256(token), clock()).first<User>();
   }
   async function startSession(env: Env, userId: string) {
@@ -127,6 +128,13 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
   function needFresh(user: User) {
     if (!isFresh(user)) throw new HttpError(403, 'For your safety, sign in again first. Then you have an hour to change this.');
   }
+  // Jars and predictions stay with their groups. Whoever holds their tokens can add them to an account again.
+  const removeUser = (env: Env, id: string) => [
+    env.DB.prepare('UPDATE capsules SET user_id = NULL WHERE user_id = ?').bind(id),
+    env.DB.prepare('UPDATE entries SET user_id = NULL WHERE user_id = ?').bind(id),
+    ...['sessions', 'vaults', 'passkeys', 'challenges'].map((table) => env.DB.prepare(`DELETE FROM ${table} WHERE user_id = ?`).bind(id)),
+    env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id),
+  ];
   async function findCapsule(env: Env, id: string) {
     const c = await env.DB.prepare('SELECT * FROM capsules WHERE id = ?').bind(id).first<Capsule>();
     if (!c) throw new HttpError(404, 'This jar does not exist. It may have been deleted, or the link is incomplete.');
@@ -189,23 +197,41 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
   }
 
   async function verifyLogin(req: Request, env: Env): Promise<Result> {
-    const { token, confirm } = await readJson(req);
+    const { token, confirm, reset } = await readJson(req);
     const hash = await sha256(typeof token === 'string' ? token : '');
     const now = clock();
     const expired = new HttpError(400, 'This sign-in link was already used or has expired. Ask for a new one.');
-    if (confirm !== true) {
-      // Shows whose account this is before signing in, and keeps mail scanners from using up the link.
-      const row = await env.DB.prepare('SELECT email FROM login_tokens WHERE hash = ? AND expires_at > ?').bind(hash, now).first<{ email: string }>();
-      if (!row) throw expired;
-      return { data: { email: row.email } };
-    }
+    const asked = await env.DB.prepare('SELECT email FROM login_tokens WHERE hash = ? AND expires_at > ?').bind(hash, now).first<{ email: string }>();
+    if (!asked) throw expired;
+    // Someone signed up with this address and a password, and never showed it is theirs. If it was this person, they are
+    // signed in to that account here. If not, it must not become theirs, because someone else knows its password.
+    const mine = (await currentUser(req, env))?.id ?? '';
+    const other = await env.DB.prepare('SELECT id FROM users WHERE email = ? AND confirmed = 0 AND id != ?').bind(asked.email, mine).first<string>('id');
+    // Shows whose account this is before signing in, and keeps mail scanners from using up the link.
+    if (confirm !== true || (other && reset !== true)) return { data: { email: asked.email, ...(other && { unconfirmed: true }) } };
     // Rows are kept until cleanup so the rate limits still count used links.
     const row = await env.DB.prepare('UPDATE login_tokens SET expires_at = 0 WHERE hash = ? AND expires_at > ? RETURNING email').bind(hash, now).first<{ email: string }>();
     if (!row) throw expired;
-    const user = await env.DB.prepare(`INSERT INTO users (id, email, unsubscribe, created_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT (email) DO UPDATE SET email = excluded.email RETURNING id`).bind(secret(12), row.email, secret(24), now).first<{ id: string }>();
-    if (!user) throw new Error('User was not created');
+    // Never confirms an account that someone else made a moment ago.
+    const made = await env.DB.batch<{ id: string }>([...(other ? removeUser(env, other) : []), env.DB.prepare(`INSERT INTO users (id, email, unsubscribe, created_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT (email) DO UPDATE SET confirmed = 1 WHERE confirmed = 1 OR id = ? RETURNING id`).bind(secret(12), row.email, secret(24), now, mine)]);
+    const user = made.at(-1)!.results[0];
+    if (!user) throw expired;
     return { data: { email: row.email }, cookie: await startSession(env, user.id) };
+  }
+
+  // An account with nothing but an address and a password, ready at once. This does tell whether an address has an account,
+  // which can't be avoided without an email in between. The strict limit keeps anyone from trying many.
+  async function signUp(req: Request, env: Env): Promise<Result> {
+    const body = await readJson(req), email = emailAddress(body.email), { salt, proof } = body, id = secret(12);
+    if (typeof salt !== 'string' || !/^[\w-]{22}$/.test(salt) || typeof proof !== 'string' || !/^[\w-]{43}$/.test(proof)) throw new HttpError(400, 'Reload the page and try again.');
+    const [{ meta }] = await env.DB.batch([
+      env.DB.prepare('INSERT INTO users (id, email, unsubscribe, created_at, confirmed) VALUES (?, ?, ?, ?, 0) ON CONFLICT (email) DO NOTHING').bind(id, email, secret(24), clock()),
+      env.DB.prepare('INSERT INTO vaults (user_id, salt, data, version, wrapped, login) SELECT id, ?2, ?3, 1, ?4, ?5 FROM users WHERE id = ?1')
+        .bind(id, salt, sealed(body.data, LIMITS.newVault), sealed(body.wrapped, LIMITS.wrapped), await sha256(proof)),
+    ]);
+    if (!meta.changes) return { data: { email, made: false } };
+    return { status: 201, data: { email, made: true }, cookie: await startSession(env, id) };
   }
 
   // The browser needs the salt before it can turn a password into anything. An address without a password gets a made-up
@@ -222,14 +248,15 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
 
   // `proof` is made from the password in the browser. The password itself, and the key it makes, never get here.
   async function passwordLogin(req: Request, env: Env): Promise<Result> {
-    const body = await readJson(req), email = emailAddress(body.email), { proof } = body, now = clock();
+    const body = await readJson(req), email = emailAddress(body.email), { proof, token } = body, now = clock();
     const wrong = new HttpError(400, 'That email and password don’t go together. Check both, or get a link by email. After 10 wrong tries we stop checking for 15 minutes.');
     if (typeof proof !== 'string' || !/^[\w-]{43}$/.test(proof)) throw wrong;
     // Counted before checking and in one statement, so parallel guesses cannot slip past the limit.
     // The second statement is a dead row, so that an address without an account takes a write as well, and as long.
     const [{ results: [row] }] = await env.DB.batch<{ user_id: string; login: string }>([env.DB.prepare(`UPDATE vaults SET tries = CASE WHEN tries_at > ?2 THEN tries + 1 ELSE 1 END, tries_at = CASE WHEN tries_at > ?2 THEN tries_at ELSE ?3 END
-      WHERE user_id = (SELECT id FROM users WHERE email = ?1) AND login IS NOT NULL AND (tries < ${TRIES} OR tries_at <= ?2) RETURNING user_id, login`)
-      .bind(email, now - TRIES_PAUSE, now), env.DB.prepare('INSERT INTO challenges (challenge, expires_at) VALUES (?, 0)').bind(secret(32))]);
+      WHERE user_id = (SELECT id FROM users WHERE email = ?1) AND login IS NOT NULL AND (tries < ${TRIES} OR tries_at <= ?2
+        OR (tries < ${LINK_TRIES} AND EXISTS (SELECT 1 FROM login_tokens WHERE hash = ?4 AND email = ?1 AND expires_at > ?3))) RETURNING user_id, login`)
+      .bind(email, now - TRIES_PAUSE, now, await sha256(typeof token === 'string' ? token : '')), env.DB.prepare('INSERT INTO challenges (challenge, expires_at) VALUES (?, 0)').bind(secret(32))]);
     // Hashes are compared, so timing reveals nothing usable.
     if (await sha256(proof) !== row?.login) throw wrong;
     await env.DB.prepare('UPDATE vaults SET tries = 0 WHERE user_id = ?').bind(row.user_id).run();
@@ -283,7 +310,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
   }
 
   // The person who runs the site, signed in with the address in the OWNER_EMAIL secret. Without it, nobody.
-  const runsSite = (env: Env, user: User | null) => Boolean(user && env.OWNER_EMAIL && user.email === env.OWNER_EMAIL.trim().toLowerCase());
+  const runsSite = (env: Env, user: User | null) => Boolean(user?.confirmed && env.OWNER_EMAIL && user.email === env.OWNER_EMAIL.trim().toLowerCase());
 
   async function ownerOnly(req: Request, env: Env, url: URL, user: User | null): Promise<Result> {
     // Same answer as a page that does not exist.
@@ -319,7 +346,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         ORDER BY c.created_at DESC LIMIT 200`).bind(user.id).all<{ id: string; data: string; created_at: number; owner: number; people: number; waiting: number }>();
       const mine = (await env.DB.prepare('SELECT id, capsule_id FROM entries WHERE user_id = ?').bind(user.id).all<{ id: string; capsule_id: string }>()).results;
       const keys = (await env.DB.prepare('SELECT id, created_at, wrapped IS NOT NULL AS opens FROM passkeys WHERE user_id = ? ORDER BY created_at').bind(user.id).all<{ id: string; created_at: number; opens: number }>()).results;
-      return { data: { email: user.email, remind: Boolean(user.remind), fresh: isFresh(user), passkeys: keys.map((k) => ({ id: k.id, at: k.created_at, opens: Boolean(k.opens) })), ...(runsSite(env, user) && { runsSite: true }), jars: results.map((j) => {
+      return { data: { email: user.email, remind: Boolean(user.remind), confirmed: Boolean(user.confirmed), fresh: isFresh(user), passkeys: keys.map((k) => ({ id: k.id, at: k.created_at, opens: Boolean(k.opens) })), ...(runsSite(env, user) && { runsSite: true }), jars: results.map((j) => {
         const owner = Boolean(j.owner);
         return { id: j.id, data: j.data, old: j.created_at < MOVED, owner, entries: mine.filter((e) => e.capsule_id === j.id).map((e) => e.id), ...(owner && { people: j.people, waiting: j.waiting }) };
       }) } };
@@ -333,16 +360,11 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     }
     if (path === '/api/me' && req.method === 'DELETE') {
       await env.DB.batch([
-        env.DB.prepare('UPDATE capsules SET user_id = NULL WHERE user_id = ?').bind(user.id),
-        env.DB.prepare('UPDATE entries SET user_id = NULL WHERE user_id = ?').bind(user.id),
-        env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
-        env.DB.prepare('DELETE FROM vaults WHERE user_id = ?').bind(user.id),
-        env.DB.prepare('DELETE FROM passkeys WHERE user_id = ?').bind(user.id),
-        env.DB.prepare('DELETE FROM challenges WHERE user_id = ?').bind(user.id),
         // The links stop working and the address goes, but the rows still count towards the daily limit until cleanup.
         // Otherwise signing in and deleting the account over and over could use up everyone's sign-in emails.
-        env.DB.prepare("UPDATE login_tokens SET email = '', expires_at = 0 WHERE email = ?").bind(user.email),
-        env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
+        // Links to an address that was never confirmed belong to whoever reads its mail, so they are left alone.
+        env.DB.prepare("UPDATE login_tokens SET email = '', expires_at = 0 WHERE email = ? AND ? = 1").bind(user.email, user.confirmed),
+        ...removeUser(env, user.id),
       ]);
       return { status: 204, cookie: signedOut };
     }
@@ -476,6 +498,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     }
     if (path === '/api/auth/request' && req.method === 'POST') return requestLogin(req, env, site!);
     if (path === '/api/auth/verify' && req.method === 'POST') return verifyLogin(req, env);
+    if (path === '/api/auth/signup' && req.method === 'POST') return signUp(req, env);
     if (path === '/api/auth/salt' && req.method === 'POST') return passwordSalt(req, env);
     if (path === '/api/auth/password' && req.method === 'POST') return passwordLogin(req, env);
     if (path === '/api/auth/passkey/start' && req.method === 'POST') {
@@ -562,7 +585,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     // Whoever has waited longest goes first, so reaching the daily limit delays emails but never drops them.
     const { results } = await env.DB.prepare(`SELECT u.id, u.email, u.unsubscribe, u.asked_until, max(c.created_at) AS made, max(e.created_at) AS newest
       FROM users u JOIN capsules c ON c.user_id = u.id JOIN entries e ON e.capsule_id = c.id
-      WHERE u.remind = 1 AND u.asked_until <= ?1 - ${JOIN_MAIL_PAUSE} AND c.open_at > ?1 AND e.approved = 0 AND e.created_at > u.asked_until AND e.created_at <= ?1
+      WHERE u.remind = 1 AND u.confirmed = 1 AND u.asked_until <= ?1 - ${JOIN_MAIL_PAUSE} AND c.open_at > ?1 AND e.approved = 0 AND e.created_at > u.asked_until AND e.created_at <= ?1
       GROUP BY u.id ORDER BY min(e.created_at) LIMIT 10`).bind(until).all<{ id: string; email: string; unsubscribe: string; asked_until: number; made: number; newest: number }>();
     for (const u of results) {
       // Both are marked before sending, so overlapping runs cannot slip past either limit.
@@ -593,7 +616,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       AND (c.user_id = u.id OR EXISTS (SELECT 1 FROM entries e WHERE e.capsule_id = c.id AND e.user_id = u.id AND e.approved = 1))
       AND NOT EXISTS (SELECT 1 FROM reminders r WHERE r.user_id = u.id AND r.capsule_id = c.id)`;
     const { results } = await env.DB.prepare(`SELECT u.id, u.email, u.unsubscribe FROM users u
-      WHERE u.remind = 1 AND EXISTS (SELECT 1 FROM capsules c WHERE ${due}) LIMIT 10`).bind(now).all<{ id: string; email: string; unsubscribe: string }>();
+      WHERE u.remind = 1 AND u.confirmed = 1 AND EXISTS (SELECT 1 FROM capsules c WHERE ${due}) LIMIT 10`).bind(now).all<{ id: string; email: string; unsubscribe: string }>();
     for (const u of results) {
       // Marked before sending, so two overlapping runs never email the same person.
       const { results: jars } = await env.DB.prepare(`INSERT OR IGNORE INTO reminders (user_id, capsule_id)
@@ -639,8 +662,8 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         // The storage times promised on the privacy page.
         env.DB.prepare('DELETE FROM entries WHERE capsule_id IN (SELECT id FROM capsules WHERE open_at < ?1) OR (approved = 0 AND capsule_id IN (SELECT id FROM capsules WHERE open_at < ?2))').bind(now - 365 * DAY, now - 30 * DAY),
         env.DB.prepare('DELETE FROM capsules WHERE open_at < ?').bind(now - 365 * DAY),
-        env.DB.prepare(`DELETE FROM users WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE user_id = users.id)
-          AND NOT EXISTS (SELECT 1 FROM capsules WHERE user_id = users.id) AND NOT EXISTS (SELECT 1 FROM entries WHERE user_id = users.id)`).bind(now - 365 * DAY),
+        env.DB.prepare(`DELETE FROM users WHERE created_at < CASE confirmed WHEN 1 THEN ? ELSE ? END AND NOT EXISTS (SELECT 1 FROM sessions WHERE user_id = users.id)
+          AND NOT EXISTS (SELECT 1 FROM capsules WHERE user_id = users.id) AND NOT EXISTS (SELECT 1 FROM entries WHERE user_id = users.id)`).bind(now - 365 * DAY, now - 30 * DAY),
         env.DB.prepare('DELETE FROM stats WHERE day < ?').bind(new Date(now - 730 * DAY).toISOString().slice(0, 10)),
       ]);
       // Keep unlock values as soon as jars open, so they stay readable even if drand is gone later.

@@ -12,7 +12,7 @@ Write predictions about the year with your friends, seal them in a jar, and read
 2. Everyone answers on their own. Whoever made the jar lets each person in, up to 50 people.
 3. The jar closes on January 31. On opening day, the same link shows who wrote what.
 
-An account is optional. It emails you when someone asks to join your jar and when it opens, and with a password or passkey it opens your jars on your other devices.
+An account is optional, and takes an email address with either a password or an emailed link. With a password or passkey it opens your jars on your other devices. Once the address is confirmed, it also emails you when someone asks to join your jar and when it opens.
 
 ## Who can read the answers
 

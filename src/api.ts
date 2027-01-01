@@ -6,7 +6,7 @@ export type Entry = { id: string; name: string; mine: boolean; approved: boolean
 type Status = { id: string; lockAt: number; openAt: number; now: number; locked: boolean; opened: boolean; owner: boolean; member: boolean };
 export type Capsule = Status & { title: string; questions: string[]; entries: Entry[]; stuck: boolean };
 type Sealed = Status & { data: string; beacon?: string | null; entries: { id: string; name: string; mine: boolean; approved: boolean; color: number; answers?: string; released?: string | null }[] };
-export type Account = { email: string; remind: boolean; fresh: boolean; passkeys: { id: string; at: number; opens: boolean }[]; runsSite?: boolean; jars: { id: string; data: string; old: boolean; owner: boolean; entries: string[]; people?: number; waiting?: number }[] };
+export type Account = { email: string; remind: boolean; confirmed: boolean; fresh: boolean; passkeys: { id: string; at: number; opens: boolean }[]; runsSite?: boolean; jars: { id: string; data: string; old: boolean; owner: boolean; entries: string[]; people?: number; waiting?: number }[] };
 // `spares` are keys to this account's own answers that were written on other devices, by entry id.
 export type Saved = { key?: string; ownerToken?: string; entryId?: string; entryToken?: string; recovery?: string; spares?: Record<string, string> };
 

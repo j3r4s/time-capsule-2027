@@ -27,7 +27,7 @@ export function Privacy() {
       <h2>What we store, and why</h2>
       <ul className="points">
         <li>Your jar and predictions, encrypted, with the dates it was made and opens and who was let in. We need this to run the jar you asked for (GDPR Article 6(1)(b)).</li>
-        <li>Your email address, your jars, your email setting and when we last emailed you about them, if you make an account. We need this to sign you in and tell you when someone asks to join a jar you made or a jar opens (Article 6(1)(b)).</li>
+        <li>Your email address, your jars, your email setting and when we last emailed you about them, if you make an account. We need this to sign you in and tell you when someone asks to join a jar you made or a jar opens (Article 6(1)(b)). If you sign up with a password, we only send those emails once you confirm your address.</li>
         <li>If you choose a password: the keys to your jars, encrypted, a scrambled proof of the password, and how many wrong passwords were tried lately and when. If you add a passkey: its public half, when you added it and how often it was used, if your device counts that. We need this to sign you in and open your jars on your other devices (Article 6(1)(b)). It’s deleted with your account.</li>
         <li>Your internet address, for about a minute, when you change something. It stops one person from flooding the site. Error reports may be kept for up to 7 days and don’t name your jar. We have a legitimate interest in keeping the site safe and working (Article 6(1)(f)).</li>
         <li>Daily totals of how often each step is reached, where people leave, phone or computer, and which kind of site they came from. We have a legitimate interest in seeing what works (Article 6(1)(f)). The totals can’t be traced back to you.</li>
@@ -36,7 +36,7 @@ export function Privacy() {
       <label className="check"><input type="checkbox" checked={on} onChange={(e) => { setCounting(e.target.checked); setOn(counting()); }} />Include my visits in the daily totals</label>
       <p className="hint">If your browser sends a “do not track” or Global Privacy Control signal, we never count you.</p>
       <h2>How long we keep it</h2>
-      <p>Jars are deleted one year after they open, and requests to join that nobody accepted go 30 days after opening. An account with no jars is deleted a year after it was made, once you’re signed out. Sign-in links are deleted after a day and daily totals after two years. Deleted data can stay in database backups for up to 30 days.</p>
+      <p>Jars are deleted one year after they open, and requests to join that nobody accepted go 30 days after opening. An account with no jars is deleted a year after it was made, once you’re signed out, or after 30 days if its address was never confirmed. Sign-in links are deleted after a day and daily totals after two years. Deleted data can stay in database backups for up to 30 days.</p>
       <h2>Who else handles it</h2>
       <p>Cloudflare hosts the site and sees your internet address when you visit. The database is stored in the European Union. Resend sends our emails, so it sees your address and the email we send you. Both are American companies that work for us under data processing contracts. They are certified under the EU-US Data Privacy Framework, and their contracts also include the EU’s standard clauses. Our server talks to drand for you, so drand doesn’t see you.</p>
       <h2>Cookies and storage</h2>

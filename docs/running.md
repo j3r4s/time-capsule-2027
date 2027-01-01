@@ -19,7 +19,7 @@ Protect the Cloudflare account with two-factor sign-in. Whoever gets into it can
 
 Resend's free plan sends 100 emails a day. Opening-day emails that hit the limit are retried until they go out.
 
-Whoever made a jar and saved it to an account gets an email when someone asks to join, within about 10 minutes. Anyone with a jar's link can ask, so each person gets at most one of these every 3 hours, covering everyone who asked since the last one. The whole site sends at most 15 a day, which leaves room for sign-in emails. To change this, edit `JOIN_MAILS_PER_DAY` and `JOIN_MAIL_PAUSE` in `worker/index.ts`.
+Whoever made a jar and saved it to an account with a confirmed address gets an email when someone asks to join, within about 10 minutes. Anyone with a jar's link can ask, so each person gets at most one of these every 3 hours, covering everyone who asked since the last one. The whole site sends at most 15 a day, which leaves room for sign-in emails. To change this, edit `JOIN_MAILS_PER_DAY` and `JOIN_MAIL_PAUSE` in `worker/index.ts`.
 
 `public/email-logo.svg` is the BIMI version and `brand/email-logo.png` is for uploading to Google or Apple. Mail providers decide whether to show it.
 
@@ -35,7 +35,7 @@ The site started at `2027.srnk1.eu`. Links to it lead to the same jar at `jar.sr
 
 - To stop locking new answers, set `TIME_LOCK` to `false` in `src/api.ts` and deploy. Answers locked earlier still open.
 - If drand stops working, each author's browser keeps the key to their own answers. A day after opening, it shares them with the group again without the lock, the next time the author visits. Answers from people who never come back, or lost their browser data and personal link, stay locked.
-- To undo a whole release, run `npx wrangler rollback`. It does not undo database changes. Don't go back to a release from before passwords could sign in (January 1, 2027): it can't read accounts that have changed since, and tells people their password is wrong. Fix the problem and deploy again instead.
+- To undo a whole release, run `npx wrangler rollback`. It does not undo database changes. Don't go back to a release from before passwords could sign in (January 1, 2027): it can't read accounts that have changed since, and tells people their password is wrong. Fix the problem and deploy again instead. The release right after that one doesn't know which addresses are confirmed, so it could email strangers and would treat an unconfirmed account with the owner's address as the owner's. Before going back to it, remove accounts where `confirmed` is 0.
 
 ## Visitor numbers
 

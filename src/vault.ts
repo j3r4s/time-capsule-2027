@@ -159,12 +159,20 @@ export const setVaultPassword = (email: string, password: string, why: 'new' | '
 // Remembers how an account opens here, right after signing in to it.
 const keep = (email: string, key: string) => device.set({ ...device.get(email), keys: [...new Set([key, ...device.get(email).keys])] });
 
-// One password signs in and opens the jars.
-export const signInWithPassword = (address: string, password: string) => inTurn(async () => {
+// One password signs in and opens the jars. `token` is from an emailed link, for when someone else used up the tries.
+async function enter(address: string, password: string, token?: string) {
   const { salt } = await api<{ salt: string }>('POST', '/auth/salt', { email: address });
   const key = await passwordKey(password, salt);
-  const { email } = await api<{ email: string }>('POST', '/auth/password', { email: address, proof: await passwordProof(key) });
+  const { email } = await api<{ email: string }>('POST', '/auth/password', { email: address, proof: await passwordProof(key), token });
   keep(email, key);
+}
+export const signInWithPassword = (address: string, password: string, token?: string) => inTurn(() => enter(address, password, token));
+// Makes an account that is ready at once. Someone who already has one and types the right password is signed in to it.
+export const signUp = (address: string, password: string) => inTurn(async () => {
+  const salt = random(16), key = newKey();
+  const { email, made } = await api<{ email: string; made: boolean }>('POST', '/auth/signup', { email: address, data: await close(key, {}), ...await byPassword(await passwordKey(password, salt), salt, key) });
+  if (made) return keep(email, key);
+  await enter(address, password).catch((err) => { throw new Error(/don’t go together/.test(String(err)) ? 'There’s already an account with this email, but this password doesn’t sign in to it right now. Get a link by email instead.' : (err as Error).message); });
 });
 
 // `by` is the key the passkey made, if it can make one. It stays in memory until the account's copy for this passkey is right.

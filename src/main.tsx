@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import gsap from 'gsap';
 import Lenis from 'lenis';
 import { api, calm, COLORS, claimSaved, day, fetchJar, paperColor, jarLink, NoKey, OPENING_DAY, personalLink, readJar, saved, sealEntry, sealJar, tokens, YEAR, type Account, type Capsule, type Entry } from './api.ts';
-import { forgetVault, PASSWORD_MIN, setVaultPassword, signInWithPassword, syncVault, unlockVault, type Vault } from './vault.ts';
+import { forgetVault, PASSWORD_MIN, setVaultPassword, signInWithPassword, signUp, syncVault, unlockVault, type Vault } from './vault.ts';
 import { addPasskey, canPasskey, signInWithPasskey } from './passkey.ts';
 import { failed, go, seen, watchExits } from './track.ts';
 import { newKey } from './crypto.ts';
@@ -405,6 +405,7 @@ function KeepJar({ c, me, vault, sync }: { c: Capsule } & VaultProps) {
   if (me && isKept(c, vault)) return (
     <div className="note"><h2>Saved to your account</h2>
       <p>On another phone or computer, sign in as {me.email} {vault!.older ? 'with an email link, then enter your password' : 'with your password'}. You don’t need to keep a link for yourself.</p>
+      {!me.confirmed && <p>To get an email {c.owner ? 'when someone asks to join and ' : ''}when it opens, confirm your address in <a href="/account">My jars</a>.</p>}
     </div>
   );
   const status = me ? vault!.status : 'unknown', known = inAccount(c, vault);
@@ -424,29 +425,40 @@ function KeepJar({ c, me, vault, sync }: { c: Capsule } & VaultProps) {
         <p>{status === 'unknown' ? 'Your personal link opens this jar as you on any device, which helps if you lose or change your phone.' : 'Until then, your personal link opens this jar as you on any device.'} Save it somewhere private. We can’t make you a new one.</p>
         <CopyLink label="Your personal link" link={personalLink(c.id)} />
       </> : <p>This browser knows you only through your account, so it has no personal link for you. The device where you made or joined the jar has it.</p>}
-      {!me && <p>Or <a href="/account">save this jar to an account</a> and choose a password. Then you don’t need this link, and we email you {c.owner ? 'when someone asks to join and ' : ''}when the jar opens.</p>}
+      {!me && <p>Or <a href="/account#new">save this jar to an account</a>. With a password you don’t need this link. Once you confirm your email, we also tell you {c.owner ? 'when someone asks to join and ' : ''}when the jar opens.</p>}
     </div>
   );
 }
 
 function Password({ me, vault, sync, reload, again }: { me: Account; vault: Vault; sync: () => Promise<Vault>; reload: Reload; again: () => void }) {
-  const [asking, setAsking] = useState<'' | 'change' | 'forgot'>('');
+  const [asking, setAsking] = useState<'' | 'new' | 'unlock' | 'change' | 'forgot'>('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
   const { busy, run, error } = useTask();
-  const { status } = vault, unlocking = status === 'locked' && !asking;
+  const { status } = vault, unlocking = status === 'locked' && asking !== 'forgot';
   const here = me.jars.filter((j) => saved.get(j.id).key).length, lost = me.jars.length - here;
   // Starts with an empty field and no old error.
   const turn = (to: typeof asking) => run(async () => { setAsking(to); setPassword(''); });
   const missing = status === 'open' ? vault.jars.length - vault.held.length : lost;
-  const gap = missing > 0 && `${missing === me.jars.length ? (missing === 1 ? 'Your jar isn’t' : 'Your jars aren’t') : `${missing} of your jars ${missing === 1 ? 'isn’t' : 'aren’t'}`} included yet, because this browser doesn’t have the ${missing === 1 ? 'key' : 'keys'}. Sign in with your password on a device that opens ${missing === 1 ? 'it' : 'them'}, or open the ${missing === 1 ? 'link' : 'links'} here.`;
+  const gap = missing > 0 && `${missing === me.jars.length ? (missing === 1 ? 'Your jar isn’t' : 'Your jars aren’t') : `${missing} of your jars ${missing === 1 ? 'isn’t' : 'aren’t'}`} included yet, because this browser doesn’t have the ${missing === 1 ? 'key' : 'keys'}. ${status === 'none' ? 'Choose a password, then sign' : 'Sign'} in with ${status === 'none' ? 'it' : 'your password'} on a device that opens ${missing === 1 ? 'it' : 'them'}, or open the ${missing === 1 ? 'link' : 'links'} here.`;
   const keys = me.passkeys.length ? ' Your passkeys keep working. Remove any you don’t recognize in the list below.' : '';
   const byPasskey = status === 'locked' && canPasskey() && me.passkeys.some((k) => k.opens);
   if (status === 'open' && !asking) return <div className="jar-password"><h2>Your password</h2><p>{gap || (vault.older ? 'It opens your jars on any phone or computer. Sign in again once with an email link, and it signs you in there too.' : 'It signs you in on any phone or computer, and opens your jars there.')}</p>{vault.older ? <button type="button" className="quiet" onClick={again}>Sign in again</button> : me.fresh ? <button type="button" className="quiet" onClick={() => turn('change')}>Change the password</button> : <Again what="change your password" again={again} />}</div>;
+  const byKey = <button type="button" className="button second" disabled={busy} onClick={() => run(async () => {
+    await signInWithPasskey();
+    const { status: now } = await sync();
+    await reload(true);
+    if (now === 'locked') throw new Error('That passkey can’t open your jars yet. Enter your password once, and it can from then on.');
+    setAsking('');
+  })}>Use a passkey</button>;
+  // Nobody has to do either right after signing in, so these only offer it.
+  if (status === 'locked' && !asking && !lost) return <div className="jar-password"><p>{me.jars.length ? 'Your jars open here. Enter your password once, so the ones you made or joined in this browser also open on your other devices.' : 'Enter your password once, so jars you make or join in this browser also open on your other devices.'}</p><button type="button" className="quiet" onClick={() => turn('unlock')}>Enter my password</button></div>;
+  if (status === 'locked' && !asking) return <div className="jar-password"><h2>Open your jars here</h2><p>You’re signed in, but this browser is new to your account and your jars are encrypted. An email can’t unlock them, because then we could read them too. {byPasskey ? 'Your passkey or your password' : 'Your password'} does, once, and this browser remembers.</p>{error}<div className="ways">{byPasskey && byKey}<button type="button" className="button" onClick={() => turn('unlock')}>Enter my password</button></div></div>;
+  if (status === 'none' && !asking) return <div className="jar-password"><h2>{lost ? 'Choose a password' : 'Add a password if you like'}</h2><p>{!lost && 'You don’t need one in this browser. '}With a password, your jars also open on your other devices, and you can sign in without waiting for an email.</p>{gap && <p>{gap}</p>}<button type="button" className="quiet" onClick={() => turn('new')}>Choose a password</button></div>;
   // Entering the password is always fine. Choosing one needs a recent sign-in.
   if (!unlocking && !me.fresh) return <div className="jar-password"><h2>Choose a password</h2><p>It signs you in without waiting for an email, and opens your jars on any phone or computer.</p><Again what="choose a password" again={again} />{asking && <button type="button" className="quiet" onClick={() => turn('')}>Go back</button>}</div>;
   return (
-    <form className="jar-password" onSubmit={(e) => { e.preventDefault(); void run(async () => { await (unlocking ? unlockVault(me.email, password) : setVaultPassword(me.email, password, asking || 'new')).catch(stale(reload)); await sync(); await reload(true); setPassword(''); setAsking(''); }); }}>
+    <form className="jar-password" onSubmit={(e) => { e.preventDefault(); void run(async () => { await (unlocking ? unlockVault(me.email, password) : setVaultPassword(me.email, password, asking === 'change' || asking === 'forgot' ? asking : 'new')).catch(stale(reload)); await sync(); await reload(true); setPassword(''); setAsking(''); }); }}>
       <h2>{unlocking ? 'Enter your password' : status === 'none' ? 'Choose a password' : 'Choose a new password'}</h2>
       {unlocking ? <p>It unlocks your jars in this browser. You only need to do this once here.</p>
         : asking === 'forgot' ? <p>{lost ? `This browser can open ${here} of your ${me.jars.length} jars. The other ${lost === 1 ? 'one' : lost} will need ${lost === 1 ? 'its' : 'their'} link again, so do this on a device that opens them all if you can.${me.jars.some((j) => j.old && !saved.get(j.id).key) ? ' Jars made before January 2 may still open at our old address.' : ''}` : 'This browser can open all your jars, so you won’t lose any.'}{byPasskey && ' Your passkey may still open them all, so try that first.'}{me.passkeys.length > 0 && ' After this, passkeys still sign you in, but each one needs the new password once before it opens your jars again. Remove any you don’t recognize in the list below.'}</p>
@@ -461,12 +473,7 @@ function Password({ me, vault, sync, reload, again }: { me: Account; vault: Vaul
       <label className="check"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} />Show the password</label>
       {error}
       <button className="button" disabled={busy}>{busy ? 'One moment' : unlocking ? 'Unlock my jars' : 'Save the password'}</button>
-      {byPasskey && <button type="button" className="button second" disabled={busy} onClick={() => run(async () => {
-        await signInWithPasskey();
-        const { status: now } = await sync();
-        await reload(true);
-        if (now === 'locked') throw new Error('That passkey can’t open your jars yet. Enter your password once, and it can from then on.');
-      })}>Use a passkey</button>}
+      {byPasskey && byKey}
       {unlocking && <button type="button" className="quiet" onClick={() => turn('forgot')}>I forgot it</button>}
       {asking && <button type="button" className="quiet" onClick={() => turn('')}>Go back</button>}
     </form>
@@ -507,10 +514,14 @@ function Passkeys({ me, sync, reload, again }: { me: Account; sync: () => Promis
 }
 
 // `byLink` is for an account whose password can't sign in yet, or that has none.
+// Without `me`, it also makes accounts: with a password at once, or with a link.
 function SignInForm({ me, byLink, reload, sync, done }: { me: Account | null; byLink: boolean; reload: Reload; sync: () => Promise<Vault>; done: () => void }) {
   const [email, setEmail] = useState(me?.email ?? '');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
+  const [isNew, setIsNew] = useState(!me && location.hash === '#new');
+  // Only for this visit, so signing out later shows the sign-in form.
+  useEffect(() => { if (location.hash === '#new') history.replaceState(null, '', location.pathname); }, []);
   const [sent, setSent] = useState('');
   const address = useRef<HTMLInputElement>(null);
   const { busy, run, error } = useTask();
@@ -535,25 +546,41 @@ function SignInForm({ me, byLink, reload, sync, done }: { me: Account | null; by
     </section>
   );
   return (
-    <form className="sheet sign-in" onSubmit={(e) => { e.preventDefault(); void enter(() => signInWithPassword(email, password)); }}>
-      <h1>{me ? 'Sign in again' : 'Sign in or create an account'}</h1>
-      {!me && <p>An account keeps your jars in one place. It emails you when someone asks to join a jar you made, and when your jars open.</p>}
+    <form className="sheet sign-in" onSubmit={(e) => { e.preventDefault(); void enter(() => (isNew ? signUp : signInWithPassword)(email, password)); }}>
+      <h1>{me ? 'Sign in again' : isNew ? 'Create an account' : 'Sign in'}</h1>
+      {!me && <p>{isNew ? 'Your jars in one place, on all your devices. Already have an account?' : 'New here?'} <button type="button" className="quiet" disabled={busy} onClick={() => run(async () => setIsNew(!isNew))}>{isNew ? 'Sign in' : 'Create an account'}</button></p>}
       <label htmlFor="email">Your email</label>
       <input id="email" ref={address} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={254} autoComplete="username" />
       <label htmlFor="password">Password</label>
-      <input id="password" type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} required maxLength={200} autoComplete="current-password" autoCapitalize="none" spellCheck={false} />
+      <input id="password" type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} required minLength={isNew ? PASSWORD_MIN : undefined} maxLength={200} autoComplete={isNew ? 'new-password' : 'current-password'} autoCapitalize="none" spellCheck={false} aria-describedby={isNew ? 'password-hint' : undefined} />
+      {isNew && <p className="hint" id="password-hint">At least {PASSWORD_MIN} characters, and one you don’t use anywhere else. Let your phone or browser save it, because we never see it and can’t tell you what it was.</p>}
       <label className="check"><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} />Show the password</label>
       {error}
       <div className="ways">
-        <button className="button" disabled={busy}>{busy ? 'One moment' : 'Sign in'}</button>
-        {passkey}
+        <button className="button" disabled={busy}>{busy ? 'One moment' : isNew ? 'Create my account' : 'Sign in'}</button>
+        {!isNew && passkey}
       </div>
-      <h2>{me ? 'Forgot your password?' : 'New here, or forgot your password?'}</h2>
-      <p>Type your email above and we’ll send you a link that signs you in.{!me && ' If you don’t have an account yet, it makes one.'}</p>
+      <h2>{isNew ? 'Rather not have a password?' : 'No password, or forgot it?'}</h2>
+      <p>Type your email above and we’ll send you a link that {isNew ? 'makes your account and signs you in' : 'signs you in'}.</p>
       <button type="button" className="button second" disabled={busy} onClick={() => { if (address.current?.reportValidity()) void mail(); }}>Email me a link</button>
       {me ? <p><button type="button" className="quiet" onClick={done}>Go back</button></p>
         : <p className="small">We use your address to sign you in and for emails about your jars. You have to be 16 or older, and by continuing you accept the <a href="/terms">terms</a>. <a href="/privacy">How we handle your data</a></p>}
     </form>
+  );
+}
+
+// Nobody has shown yet that the address is theirs, so nothing goes there by itself.
+function ConfirmEmail({ me }: { me: Account }) {
+  const [sent, setSent] = useState(false);
+  const { busy, run, error } = useTask();
+  return (
+    <div className="jar-password">
+      <h2>Get emails about your jars</h2>
+      <p role="status">{sent ? `We sent a link to ${me.email}. Open it in this browser if you can. It expires in 15 minutes, and it may be in your spam folder.` : 'Confirm your address, and we’ll email you when someone asks to join a jar you made and when your jars open. It also lets you back in if you forget your password.'}</p>
+      {error}
+      <button type="button" className="quiet" disabled={busy} onClick={() => run(async () => { await api('POST', '/auth/request', { email: me.email }); setSent(true); seen('login_asked'); })}>{sent ? 'Send it again' : 'Confirm my email'}</button>
+      <p>Is {me.email} not your address? Delete this account below, then create one with the right address in this browser. The jars you made or joined here come along.</p>
+    </div>
   );
 }
 
@@ -572,13 +599,13 @@ function AccountPage({ me, reload, vault, sync }: { reload: Reload } & VaultProp
       {me.jars.length ? <ul className="jars">{me.jars.map((j) => <JarRow key={j.id} jar={j} vault={vault} />)}</ul> : <p>You don’t have any jars yet. Make one, or open a link a friend sent you.</p>}
       {vault?.status === 'none' && <Password {...ways} vault={vault} />}
       {vault?.status === 'unknown' && me.jars.length > 0 && <p role="status">We couldn’t check which jars open on your other devices. <button type="button" className="quiet" disabled={busy} onClick={() => run(async () => { await sync(); })}>Try again</button></p>}
-      <a className={vault?.status === 'open' || !me.jars.length ? 'button' : 'button second'} href="/new">Make a jar</a>
+      <a className={vault?.status === 'locked' && me.jars.length ? 'button second' : 'button'} href="/new">Make a jar</a>
       <div className="settings">
         <p>Signed in as {me.email}</p>
         {me.runsSite && <p><a href="/stats">Site statistics</a></p>}
         {vault?.status === 'open' && <Password {...ways} vault={vault} />}
         <Passkeys {...ways} />
-        <label className="check"><input type="checkbox" checked={me.remind} disabled={busy} onChange={(e) => { const remind = e.target.checked; void run(async () => { await api('PATCH', '/me', { remind }); await reload(); }); }} />Email me when someone asks to join my jars, and when they open</label>
+        {me.confirmed ? <label className="check"><input type="checkbox" checked={me.remind} disabled={busy} onChange={(e) => { const remind = e.target.checked; void run(async () => { await api('PATCH', '/me', { remind }); await reload(); }); }} />Email me when someone asks to join my jars, and when they open</label> : <ConfirmEmail me={me} />}
         <div className="controls">
           <button type="button" className="quiet" disabled={busy} onClick={() => run(async () => { const last = await sync().catch(() => undefined); if (!last?.out) await api('POST', '/me/signout'); forgetVault(last); await reload(); })}>Sign out on all devices</button>
           <Confirm label="Delete my account" ask={stuck ? `Delete your account? You’ll lose ${stuck === 1 ? 'one jar' : `${stuck} jars`} for good, because this browser knows you there only through your account.` : 'Delete your account? Your jars stay open to their groups, and this browser still opens them.'} busy={busy} onYes={() => run(async () => { await api('DELETE', '/me'); forgetVault(); await reload(); })} />
@@ -596,17 +623,48 @@ function useSecret() {
   return value;
 }
 
+type Checked = { email: string; unconfirmed?: boolean };
 function SignIn() {
   const token = useSecret();
   const [email, setEmail] = useState('');
   const [bad, setBad] = useState('');
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [password, setPassword] = useState('');
   const { busy, run, error } = useTask();
-  useEffect(() => { api<{ email: string }>('POST', '/auth/verify', { token }).then((r) => setEmail(r.email), (err) => setBad(message(err))); }, [token]);
+  useEffect(() => { api<Checked>('POST', '/auth/verify', { token }).then((r) => { setUnconfirmed(Boolean(r.unconfirmed)); setEmail(r.email); }, (err) => setBad(message(err))); }, [token]);
+  const finish = async (reset?: true) => {
+    if ((await api<Checked>('POST', '/auth/verify', { token, confirm: true, reset })).unconfirmed) { setUnconfirmed(true); return false; }
+    await enterAccount();
+    return true;
+  };
+  const enterAccount = async () => { await claimSaved().catch(() => {}); seen('login_done'); go('/account', true); };
   if (bad) return <section className="sheet"><h1>This link doesn’t work</h1><p>{bad}</p><a className="button" href="/account">Get a new link</a></section>;
   if (!email) return <p className="loading" role="status">Checking your link</p>;
+  if (unconfirmed) return (
+    <form className="sheet sign-in" onSubmit={(e) => { e.preventDefault(); void run(async () => {
+      await signInWithPassword(email, password, token).catch((err) => { throw /don’t go together/.test(String(err)) ? new Error('That password didn’t work. Check it and try again, or start a new account below.') : err; });
+      // Signed in by now, even if the link ran out meanwhile. The account page offers another one.
+      await finish().catch(enterAccount);
+    }); }}>
+      <h1>Is this account yours?</h1>
+      <p>Someone made an account for {email} with a password, and never confirmed the address. If that was you, enter the password this once to confirm it.</p>
+      <input className="sr" type="email" autoComplete="username" value={email} readOnly tabIndex={-1} aria-hidden="true" />
+      <label htmlFor="password">Password</label>
+      <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required maxLength={200} autoComplete="current-password" />
+      {error}
+      <div className="ways">
+        <button className="button" disabled={busy}>{busy ? 'One moment' : 'Confirm my email'}</button>
+        {canPasskey() && <button type="button" className="button second" disabled={busy} onClick={() => run(async () => { await signInWithPasskey(); if (await finish().catch(enterAccount) === false) throw new Error('That passkey is for another account.'); })}>Use a passkey</button>}
+      </div>
+      <h2>It wasn’t you, or you forgot the password?</h2>
+      <p>Start with a new, empty account. The old one is deleted and its password stops working.</p>
+      <p>Only jars you made or joined in this browser come along. Others stay with the device you used for them, and without that device you can’t get them back. If you’re still signed in somewhere else, open this link there instead and you keep everything.</p>
+      <Confirm label="Start a new account" ask="Delete the old account and start a new one? Jars this browser knows only through the old account won’t come along." busy={busy} onYes={() => run(() => finish(true))} />
+    </form>
+  );
   return (
     <section className="sheet"><h1>Sign in</h1><p>You are signing in as {email}.</p>{error}
-      <button type="button" className="button" disabled={busy} onClick={() => run(async () => { await api('POST', '/auth/verify', { token, confirm: true }); await claimSaved().catch(() => {}); seen('login_done'); go('/account', true); })}>Sign in</button>
+      <button type="button" className="button" disabled={busy} onClick={() => run(() => finish())}>Sign in</button>
       <p className="small">If that isn’t your address, close this page.</p>
     </section>
   );

@@ -175,6 +175,7 @@ textarea { resize: vertical; }
 .jar-password { margin: 28px 0; } .jar-password h2 { font-size: 1.5rem; } .jar-password h2 + p { margin-top: 10px; } .jar-password .quiet { margin: 12px 20px 0 0; }
 .ways { display: flex; flex-wrap: wrap; gap: 0 16px; } .ways .button { margin-top: 20px; }
 .sign-in h2 { margin-top: 36px; font-size: 1.5rem; } .sign-in h2 + p { margin-top: 10px; }
+.sign-in h1 + p .quiet { margin: -10px 0; }
 .sign-in .button.second, .jar-password .button.second { box-shadow: inset 0 0 0 2px var(--ink); }
 .jar-password .jars li { align-items: center; } .jar-password .jars .quiet { margin: 0; }
 .settings { margin-top: 36px; }

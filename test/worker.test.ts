@@ -6,7 +6,7 @@ import { createWorker } from '../worker/index.ts';
 
 import { newKey, random, seal, toBytes, toText } from '../src/crypto.ts';
 import { readAnswers, readJar, sealEntry, sealJar } from '../src/api.ts';
-import { forgetVault, passwordKey, passwordProof, setVaultPassword, signInWithPassword, syncVault, unlockVault, usePasskey } from '../src/vault.ts';
+import { forgetVault, passwordKey, passwordProof, setVaultPassword, signInWithPassword, signUp, syncVault, unlockVault, usePasskey } from '../src/vault.ts';
 import { roundFor } from '../src/drand.ts';
 import { closing, fill, FIRST, LAST, MOVED, OLD_SITE, opening, SENDER, SITE, yearAt } from '../src/year.ts';
 
@@ -36,7 +36,7 @@ before(async () => {
     AUTH_LIMIT: { limit: async () => { strict++; return { success: !limited }; } }, WRITE_LIMIT: limiter, STATS_LIMIT: limiter,
     ASSETS: { fetch: async () => new Response(readFileSync(new URL('../index.html', import.meta.url), 'utf8')) },
   };
-  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails', '0005_password_passkeys'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('\n');
+  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails', '0005_password_passkeys', '0006_confirmed'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('\n');
   await env.DB.batch(sql.split(/;[ \t]*(?:\n|$)/).map((s) => s.trim()).filter(Boolean).map((s) => env.DB.prepare(s)));
 });
 after(() => proxy.dispose());
@@ -843,7 +843,7 @@ test('one password signs in and opens the jars, and the server cannot open anyth
   });
 });
 
-test('passwords cannot be guessed online, and nobody can tell who has an account', async () => {
+test('passwords cannot be guessed online, and signing in does not tell who has an account', async () => {
   const cookie = await signIn(SAM), good = random(32), salt = random(16);
   const v = { salt, data: 'A'.repeat(60), version: 0, email: SAM, wrapped: 'W'.repeat(60), proof: good };
   assert.equal((await call('PUT', '/api/me/vault', { ...v, proof: undefined }, { cookie })).status, 400);
@@ -892,6 +892,147 @@ test('passwords cannot be guessed online, and nobody can tell who has an account
   // The made-up salts don't depend on anything that gets replaced.
   env.RESEND_API_KEY = 'another-key';
   assert.deepEqual((await call('POST', '/api/auth/salt', { email: 'nobody@example.com' })).body, nobody.body);
+});
+
+test('an email and a password make an account at once, with every jar this browser knows', async () => {
+  const { saved, claimSaved } = await import('../src/api.ts');
+  const jar = await make();
+  await browsers(async (use, wire) => {
+    use('phone', '');
+    saved.set(jar.id, { key, ownerToken: jar.ownerToken });
+    await signUp(' Sam@Example.com ', PASS); await claimSaved();
+    assert.deepEqual([(await syncVault()).held, mails.length], [[jar.id], 0]);
+    use('laptop', '');
+    await signInWithPassword(SAM, PASS);
+    assert.deepEqual((await syncVault()).held, [jar.id]);
+    // Signing up twice with the right password just signs in. With another one it changes nothing.
+    use('tablet', '');
+    await assert.rejects(signUp(SAM, 'some other password'), /already an account/);
+    assert.equal(use('tablet').size, 0);
+    await signUp(SAM, PASS);
+    assert.deepEqual((await syncVault()).held, [jar.id]);
+    assert.equal(await count('users'), 1);
+    assert.ok(!wire().includes(PASS) && !wire().includes(key));
+
+    // Opening the emailed link where they are signed in confirms the address and keeps everything.
+    const box = use('phone'), { api } = await import('../src/api.ts');
+    assert.equal((await api<any>('GET', '/me')).confirmed, false);
+    await api('POST', '/auth/request', { email: SAM });
+    assert.deepEqual(await api('POST', '/auth/verify', { token: linkToken() }), { email: SAM });
+    await api('POST', '/auth/verify', { token: linkToken(), confirm: true });
+    assert.equal((await api<any>('GET', '/me')).confirmed, true);
+    assert.deepEqual((await syncVault()).held, [jar.id]);
+    // From now on a link alone is enough in a browser that has opened the account before, and nothing asks for the password.
+    now += 31 * 24 * 3_600_000;
+    assert.equal((await syncVault()).out, true);
+    assert.equal(use('phone', await signIn(SAM)), box);
+    assert.deepEqual([(await syncVault()).status, (await syncVault()).held], ['open', [jar.id]]);
+  });
+});
+
+test('a mistyped address is easy to undo, and sharing a browser does not hand over jars', async () => {
+  const { api, saved, claimSaved } = await import('../src/api.ts');
+  const jar = await make(), jars = async () => (await api<any>('GET', '/me')).jars.length;
+  await browsers(async (use) => {
+    use('shared', '');
+    saved.set(jar.id, { key, ownerToken: jar.ownerToken });
+    await signUp('sam@exmaple.com', PASS); await claimSaved();
+    forgetVault(await syncVault());
+    use('shared', '');
+    await signUp(MIA, 'another good password'); await claimSaved();
+    assert.equal(await jars(), 0);
+    use('shared', '');
+    await signInWithPassword('sam@exmaple.com', PASS);
+    assert.equal(await jars(), 1);
+    await api('DELETE', '/me'); forgetVault();
+    await signUp(SAM, PASS); await claimSaved();
+    assert.deepEqual((await syncVault()).held, [jar.id]);
+  });
+});
+
+test('signing up with someone else\'s address gives no power over them', async () => {
+  const body = (email: string) => ({ email, salt: random(16), proof: random(32), wrapped: 'W'.repeat(60), data: 'A'.repeat(60) });
+  const signup = async (email: string, b: any = body(email), opts: Opts = {}) => ({ ...await call('POST', '/api/auth/signup', b, opts), proof: b.proof });
+  const cookieOf = (r: { setCookie: string | null }) => r.setCookie!.split(';')[0];
+  strict = 0;
+  const squat = await signup(SAM), thief = cookieOf(squat);
+  assert.deepEqual([squat.status, strict], [201, 1]);
+  assert.match(squat.setCookie!, /Secure; HttpOnly; SameSite=Lax/);
+  // No emails to an address nobody has confirmed, neither about requests nor on opening day.
+  const jar = await make({ cookie: thief });
+  await join(jar.id, 'Mia');
+  now += 60 * 60_000; await worker.scheduled({} as any, env);
+  now = OPEN + 1000; await worker.scheduled({} as any, env);
+  assert.equal(mails.length, 0);
+  now = T0 + 2 * 3_600_000;
+
+  // The real owner of the address asks for a link. It never lets them into the squatted account unaware.
+  await call('POST', '/api/auth/request', { email: SAM });
+  const token = linkToken();
+  for (const confirm of [undefined, true]) {
+    const r = await call('POST', '/api/auth/verify', { token, confirm });
+    assert.deepEqual([r.body, r.setCookie], [{ email: SAM, unconfirmed: true }, null]);
+  }
+  // Nor does a session of somebody else.
+  const mia = await signIn(MIA);
+  assert.equal((await call('POST', '/api/auth/verify', { token, confirm: true }, { cookie: mia })).body.unconfirmed, true);
+  const mine = await call('POST', '/api/auth/verify', { token, confirm: true, reset: true });
+  const me = (await call('GET', '/api/me', undefined, { cookie: cookieOf(mine) })).body;
+  assert.deepEqual([me.email, me.confirmed, me.jars, me.passkeys], [SAM, true, [], []]);
+  assert.equal((await call('GET', '/api/me', undefined, { cookie: thief })).body, null);
+  assert.equal((await call('POST', '/api/auth/password', { email: SAM, proof: squat.proof })).status, 400);
+  assert.equal((await call('GET', '/api/me/vault', undefined, { cookie: cookieOf(mine) })).body, null);
+  assert.equal((await call('POST', '/api/auth/verify', { token, confirm: true, reset: true })).status, 400); // used
+  // The jar stays with its group, and its token still works.
+  assert.equal((await call('GET', `/api/capsules/${jar.id}`, undefined, { token: jar.ownerToken })).body.owner, true);
+
+  // A confirmed account can't be replaced or reset this way.
+  const again = await signup(SAM);
+  assert.deepEqual([again.status, again.body, again.setCookie], [200, { email: SAM, made: false }, null]);
+  assert.equal(await count('vaults'), 0);
+  await call('POST', '/api/auth/request', { email: SAM });
+  assert.equal((await call('POST', '/api/auth/verify', { token: linkToken(), confirm: true, reset: true })).status, 200);
+  assert.equal((await call('GET', '/api/me', undefined, { cookie: cookieOf(mine) })).body.email, SAM);
+
+  // Knowing the address of the person who runs the site opens nothing.
+  const boss = cookieOf(await signup('boss@example.com'));
+  assert.equal((await call('GET', '/api/me', undefined, { cookie: boss })).body.runsSite, undefined);
+  assert.equal((await call('GET', '/api/owner/stats', undefined, { cookie: boss })).status, 404);
+
+  // Removing such an account doesn't cancel links sent to the real owner, nor allow more emails than usual.
+  const LEO = 'leo@example.com', ask = () => call('POST', '/api/auth/request', { email: LEO });
+  assert.equal((await ask()).status, 200);
+  const first = linkToken(), sentBefore = mails.length;
+  for (let i = 0; i < 3; i++) {
+    const c = cookieOf(await signup(LEO));
+    await ask(); await ask(); await ask();
+    assert.equal((await call('DELETE', '/api/me', undefined, { cookie: c })).status, 204);
+  }
+  assert.equal(mails.length - sentBefore, 2);
+  assert.equal((await call('POST', '/api/auth/verify', { token: first, confirm: true })).status, 200);
+
+  // Someone else's wrong guesses can't keep the right person out once they hold a link. The link has its own limit.
+  const ZOE = 'zoe@example.com', zoe = await signup(ZOE), guess = (proof: string, link?: string, email = ZOE) => call('POST', '/api/auth/password', { email, proof, token: link });
+  for (let i = 0; i < 10; i++) await guess(random(32));
+  await call('POST', '/api/auth/request', { email: ZOE });
+  const link = linkToken();
+  assert.equal((await guess(zoe.proof)).status, 400);
+  assert.equal((await guess(zoe.proof, first)).status, 400); // used, and for another address
+  const inside = await guess(zoe.proof, link);
+  assert.equal(inside.status, 200);
+  await Promise.all(Array.from({ length: 31 }, () => guess(random(32), link)));
+  assert.equal((await guess(zoe.proof, link)).status, 400);
+  // The release before this one would sign the address's owner in to an account someone else made. The database refuses.
+  await assert.rejects(env.DB.prepare('UPDATE users SET email = email WHERE email = ?').bind(ZOE).run(), /unconfirmed account/);
+  assert.deepEqual((await call('POST', '/api/auth/verify', { token: link, confirm: true }, { cookie: cookieOf(inside) })).body, { email: ZOE });
+
+  for (const bad of [{ proof: 'x' }, { salt: 'x' }, { data: 'A'.repeat(2_001) }, { wrapped: undefined }, { email: 'x' }]) assert.equal((await signup('new@example.com', { ...body('new@example.com'), ...bad })).status, 400);
+  assert.equal(await count('users WHERE email = ?', 'new@example.com'), 0);
+  assert.equal((await signup('new@example.com', undefined, { origin: 'https://evil.example' })).status, 403);
+
+  // Nobody's address is kept for long if they never confirmed it. Confirmed accounts stay.
+  now += 31 * 24 * 3_600_000; await worker.scheduled({} as any, env);
+  assert.deepEqual([await count('users WHERE confirmed = 0'), await count('users')], [0, 4]);
 });
 
 // A passkey in software. Signs exactly what a phone or security key would.
