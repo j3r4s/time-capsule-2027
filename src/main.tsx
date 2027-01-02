@@ -338,15 +338,17 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
   }
   if (c.opened && c.member) {
     // From the jar or from an answer below. From an answer, that question is marked on every paper that follows.
+    const reading = read?.out.every((x) => inside.some((e) => e.id === x)) ? read : null;
     const onRead = (id: string, question?: number) => {
       const from = lift(id), { activeElement } = document;
-      if (!read) back.current = activeElement instanceof HTMLElement && activeElement.closest('.side') ? () => activeElement : () => document.querySelector<HTMLElement>(`[data-slip="${id}"] button`);
-      setRead({ out: [...(read?.out ?? []), id], from, question: question ?? read?.question });
+      if (reading?.out.includes(id)) return;
+      if (!reading) back.current = activeElement instanceof HTMLElement && activeElement.closest('.side') ? () => activeElement : () => document.querySelector<HTMLElement>(`[data-slip="${id}"] button`);
+      setRead({ out: [...(reading?.out ?? []), id], from, question: question ?? reading?.question });
     };
     return (
       <div className="jar-page">
-        {read?.out.every((x) => inside.some((e) => e.id === x)) && <Reading notes={inside.map(note)} read={read} onRead={setRead} onDone={() => { flushSync(() => setRead(null)); back.current()?.focus({ preventScroll: true }); }} />}
-        <Jar slips={slips.filter((s) => !read?.out.includes(s.id))} closed={false} mark={c.mark} label="People in this jar" onOpen={(id) => onRead(id)} />
+        {reading && <Reading notes={inside.map(note)} read={reading} onRead={setRead} onDone={() => { flushSync(() => setRead(null)); back.current()?.focus({ preventScroll: true }); }} />}
+        <Jar slips={slips.filter((s) => !reading?.out.includes(s.id))} total={slips.length} closed={false} mark={c.mark} label="People in this jar" onOpen={(id) => onRead(id)} />
         <div className="side">
           <h1>The jar is open</h1><p className="written lead">{c.title}</p>
           {c.stuck && <p className="lead" role="status">The answers are still unlocking. This normally takes a few seconds, and the page updates by itself.</p>}

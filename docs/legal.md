@@ -19,9 +19,9 @@ Transfers to the US: Cloudflare and Resend, under the EU-US Data Privacy Framewo
 
 Security: end-to-end encryption, time lock, owner approval, hashed tokens, emailed sign-in links, strict content security policy, rate limits.
 
-Cloudflare derives the country from the internet address. We don’t keep the address for this. Country totals have no date or link to a jar or account. Once a day we refresh the start page list of countries with at least 10 counted sets of predictions.
+Cloudflare derives the country from the internet address. We don’t keep the address for this. Country totals have no date or link to a jar or account, but comparing two database backups could show which country a recent entry came from. Once a day we refresh the list of countries with at least 10 counted sets of predictions. The start page shows it from three countries on.
 
-The daily totals and country counts contain no visitor ids. Visitors can switch both off together. Both respect Do Not Track and Global Privacy Control.
+Legitimate interest check for both: the daily totals and country counts contain no visitor ids. Visitors can switch both off together. Both respect Do Not Track and Global Privacy Control.
 
 ## When a report comes in (Digital Services Act, Articles 16 to 18)
 

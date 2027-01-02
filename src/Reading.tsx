@@ -56,7 +56,7 @@ function Letter({ note, asked }: { note: Note; asked?: number }) {
 }
 
 export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: Read; onRead: (read: Read) => void; onDone: () => void }) {
-  const layer = useRef<HTMLDivElement>(null);
+  const layer = useRef<HTMLDivElement>(null), bar = useRef<HTMLDivElement>(null), pressed = useRef(false);
   const before = useRef<string[]>([]), folds = useRef(new Map<string, gsap.core.Timeline>()), moves = useRef(new Map<string, gsap.core.Timeline>()), busy = useRef(false);
   const thrown = useRef(0), drag = useRef<{ id: number; x: number; at: number; time: number; speed: number } | null>(null);
   const { out } = read, current = out.at(-1)!, left = notes.filter((n) => !out.includes(n.id)).map((n) => n.id);
@@ -67,7 +67,7 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
   const open = (id: string) => {
     const { offsetWidth: w, offsetHeight: h } = el(id), { clientWidth, clientHeight } = layer.current!;
     const side = document.querySelector('.jar-page .side')!.getBoundingClientRect();
-    return { x: (wide() ? side.x + side.width / 2 : clientWidth / 2) - w / 2, y: Math.max(el(id).matches('.own-3') ? 60 : wide() ? 32 : 24, (clientHeight - 104 - h) / 2), rotation: 0, scale: 1 };
+    return { x: (wide() ? side.x + side.width / 2 : clientWidth / 2) - w / 2, y: Math.max(el(id).matches('.own-3') ? 60 : wide() ? 32 : 24, (clientHeight - bar.current!.offsetHeight - h) / 2), rotation: 0, scale: 1 };
   };
   const pile = (id: string) => {
     const i = out.indexOf(id), { offsetWidth: w, offsetHeight: h } = el(id), { clientHeight, scrollTop } = layer.current!;
@@ -86,7 +86,11 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
     const jar = document.querySelector('.jar')!.getBoundingClientRect(), w = el(id).offsetWidth;
     return { x: jar.x + jar.width / 2 - w / 2, y: Math.max(-130, jar.y - 30) + layer.current!.scrollTop, scale: 0.34, rotation: -6 };
   };
-  const place = () => out.forEach((id) => { path(id); gsap.set(el(id), id === current ? open(id) : pile(id)); });
+  const place = () => out.forEach((id) => { path(id); moves.current.delete(id); gsap.set(el(id), id === current ? open(id) : pile(id)); });
+  const fit = () => layer.current!.style.setProperty('--bar', `${bar.current!.offsetHeight}px`);
+  const show = () => { if (read.question !== undefined) layer.current?.querySelector('.is-now .is-asked')?.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' }); };
+  // While papers go back, nothing else can be taken out. On a phone the letter lies over the jar all the time.
+  const hold = (on: boolean) => { busy.current = on; document.querySelector<HTMLElement>('.jar')!.inert = on || !wide(); };
   // A letter follows one path at a time, however fast someone taps.
   const path = (id: string) => {
     moves.current.get(id)?.kill();
@@ -102,7 +106,7 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
     layer.current!.scrollTop = 0;
     const letter = el(current);
     letter.focus({ preventScroll: true });
-    const show = () => { if (read.question !== undefined) letter.querySelector('.is-asked')?.scrollIntoView({ block: 'nearest' }); };
+    fit();
     if (calm()) { place(); show(); return; }
     // The one that was read goes to the pile. On a phone it is thrown to the side first and slides back in under the new one.
     for (const id of out.slice(0, -1)) {
@@ -117,25 +121,42 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
     const w = letter.offsetWidth, top = letter.querySelector<HTMLElement>('.paper-third')!.offsetHeight, { from } = read, goal = open(current);
     // Folded, the cover hides the first answer, so both are the same height.
     letter.style.setProperty('--top', `${top}px`);
-    const fold = unfold(letter).pause();
+    const fold = unfold(letter).pause().eventCallback('onComplete', show);
     folds.current.get(current)?.kill(); folds.current.set(current, fold);
     const size = from ? from.width / w : 0.3, seen = from && from.y > -40;
     const line = path(current).delay(last && !wide() ? 0.16 : 0);
     gsap.set(letter, { ...mouth(current), ...(seen && { x: from.x - w / 2, y: from.y - (top * size) / 2, scale: size, rotation: from.turn }), autoAlpha: 1 });
     if (seen) line.to(letter, { ...mouth(current), duration: 0.34, ease: 'power2.out' });
-    line.to(letter, { ...goal, duration: 0.42, ease: 'power2.inOut' }).add(() => { fold.play(); }, '-=0.12').add(show, '+=0.5');
+    line.to(letter, { ...goal, duration: 0.42, ease: 'power2.inOut' }).add(() => { fold.play(); }, '-=0.12');
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [out.join()]);
 
   useEffect(() => {
-    const again = () => { if (!busy.current) place(); };
-    // On a phone the letter lies over the jar too.
-    const rest = [...document.querySelectorAll<HTMLElement>(`.top, footer, .jar-page .side${wide() ? '' : ', .jar'}`)];
+    const rest = [...document.querySelectorAll<HTMLElement>('.top, footer, .jar-page .side')], jar = document.querySelector<HTMLElement>('.jar')!;
+    let later = 0;
+    // A paper on its way out first gets where it was going.
+    const again = () => {
+      clearTimeout(later);
+      if (busy.current) return;
+      if ((moves.current.get(current)?.progress() ?? 1) < 1) { later = window.setTimeout(again, 150); return; }
+      hold(false); fit(); place();
+    };
     rest.forEach((x) => { x.inert = true; });
+    hold(false);
     window.addEventListener('resize', again);
-    return () => { rest.forEach((x) => { x.inert = false; }); window.removeEventListener('resize', again); };
+    return () => { clearTimeout(later); [...rest, jar].forEach((x) => { x.inert = false; }); window.removeEventListener('resize', again); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [out.join()]);
+
+  // Answers that unlock while their paper is out make it longer.
+  const length = notes.map((n) => n.answers.length).join(), lengths = useRef(length);
+  useLayoutEffect(() => {
+    if (lengths.current === length || busy.current) return;
+    lengths.current = length;
+    out.forEach((id) => { folds.current.get(id)?.kill(); folds.current.set(id, unfold(el(id)).progress(1).pause()); });
+    place(); show();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [length, out.join()]);
 
   useEffect(() => { const running = [folds.current, moves.current]; return () => running.forEach((all) => all.forEach((line) => line.kill())); }, []);
 
@@ -148,16 +169,19 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
   const into = (id: string) => {
     const line = path(id), fold = folds.current.get(id) ?? unfold(el(id)).progress(1);
     fold.pause();
-    return line.to(fold, { progress: 0, duration: 0.3, ease: 'power1.in' }).to(el(id), { ...mouth(id), duration: 0.32, ease: 'power2.inOut' }, 0.12).to(el(id), { y: '+=70', scale: 0.25, autoAlpha: 0, duration: 0.14, ease: 'power2.in' });
+    // Settles too if something stops it halfway, so the buttons always work again.
+    const done = new Promise((ready) => { line.eventCallback('onComplete', ready).eventCallback('onInterrupt', ready); });
+    line.to(fold, { progress: 0, duration: 0.3, ease: 'power1.in' }).to(el(id), { ...mouth(id), duration: 0.32, ease: 'power2.inOut' }, 0.12).to(el(id), { y: '+=70', scale: 0.25, autoAlpha: 0, duration: 0.14, ease: 'power2.in' });
+    return done;
   };
   const back = async () => {
     if (busy.current || out.length < 2) return;
-    if (!calm()) { busy.current = true; await into(current); busy.current = false; }
+    if (!calm()) { hold(true); await into(current); hold(false); }
     onRead({ ...read, out: out.slice(0, -1) });
   };
   const close = async () => {
     if (busy.current) return;
-    busy.current = true;
+    hold(true);
     if (!calm()) {
       layer.current!.classList.add('is-closing');
       await Promise.all([...out].reverse().map((id, i) => gsap.delayedCall(Math.min(i * 0.07, 0.6), () => {}).then(() => into(id))));
@@ -176,7 +200,7 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
 
   // A finger throws the paper aside. A mouse can still select the text.
   const grab = (e: PointerEvent<HTMLElement>, id: string) => {
-    if (e.pointerType === 'mouse' || id !== current || busy.current || drag.current) return;
+    if (e.pointerType === 'mouse' || id !== current || busy.current || drag.current || (window.visualViewport?.scale ?? 1) > 1.01) return;
     drag.current = { id: e.pointerId, x: e.clientX, at: e.clientX, time: e.timeStamp, speed: 0 };
   };
   const move = (e: PointerEvent<HTMLElement>) => {
@@ -199,7 +223,7 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
 
   return (
     <div className="reading" ref={layer} role="region" aria-label="Reading the papers" data-lenis-prevent onScroll={() => out.slice(0, -1).forEach((id) => { if (!gsap.isTweening(el(id))) gsap.set(el(id), pile(id)); })}>
-      <div className="reading-shade" onClick={close} />
+      <div className="reading-shade" onPointerDown={() => { pressed.current = true; }} onClick={() => { if (pressed.current) void close(); pressed.current = false; }} />
       {out.map((id) => {
         const note = notes.find((n) => n.id === id)!, now = id === current;
         return (
@@ -209,8 +233,9 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
           </article>
         );
       })}
-      <div className="reading-actions">
-        <button type="button" className={left.length ? 'quiet' : 'button'} onClick={close}>{out.length > 1 ? 'Put them all back' : 'Put it back'}</button>
+      <div className="reading-actions" ref={bar}>
+        <button type="button" className={left.length ? 'quiet' : 'button'} onClick={close}>{out.length > 1 ? 'Put all back' : 'Put it back'}</button>
+        {out.length > 1 && <button type="button" className="quiet" onClick={back}>Previous</button>}
         {left.length > 0 ? <button type="button" className="button" onClick={next}>Next paper</button> : null}
         <p className="small" role="status">{left.length ? `${left.length} left in the jar` : 'That was the last one'}{left.length > 0 && <span className="swipe">. Swipe for the next one.</span>}</p>
       </div>

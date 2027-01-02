@@ -15,7 +15,8 @@ const { Body, Composite, Constraint, Engine, Sleeping } = Matter;
 export type Slip = { id: string; text: string; color: number; mark?: number };
 
 // With `onOpen`, tapping a slip opens it. Dragging one never does.
-export function Jar({ slips, closed, mark, label, onOpen }: { slips: Slip[]; closed: boolean; mark?: number; label: string; onOpen?: (id: string) => void }) {
+// `total` counts the slips that are out as well, so the others keep their size.
+export function Jar({ slips, total = slips.length, closed, mark, label, onOpen }: { slips: Slip[]; total?: number; closed: boolean; mark?: number; label: string; onOpen?: (id: string) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const lid = useRef<SVGSVGElement>(null);
@@ -224,7 +225,7 @@ export function Jar({ slips, closed, mark, label, onOpen }: { slips: Slip[]; clo
     s.wake();
   };
 
-  const size = slips.length > 24 ? 'is-tiny' : slips.length > 9 ? 'is-small' : '';
+  const size = total > 24 ? 'is-tiny' : total > 9 ? 'is-small' : '';
   return (
     <div className="jar" ref={root}>
       <div className={`jar-stage ${size}`} ref={stage}>

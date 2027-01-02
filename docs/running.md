@@ -44,7 +44,7 @@ npm run funnel          # last 30 days
 npm run funnel -- 7     # last 7 days
 ```
 
-Shows how often each step is reached, how often people leave there, errors, where they came from, and phone or desktop. The site stores daily totals only (`src/steps.ts`), with no visitor ids, addresses or jar ids. Anyone can send made-up counts, so treat the numbers as a guide.
+Shows how often each step is reached, how often people leave there, errors, where they came from, and phone or desktop. These numbers are daily totals only (`src/steps.ts`), with no visitor ids, addresses or jar ids. The site also keeps one total per country, with no date, for the globe on the start page. [legal.md](legal.md) says more. Anyone can send made-up counts, so treat the numbers as a guide.
 
 The same numbers are at `/stats` for whoever signs in with the address in the `OWNER_EMAIL` secret (`npx wrangler secret put OWNER_EMAIL`). That page can also delete a reported jar.
 
