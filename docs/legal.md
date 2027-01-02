@@ -8,7 +8,7 @@ Controller: the person named on the site's privacy page, Slovakia
 
 | What | Whose | Why and legal basis | Kept | Shared with |
 |---|---|---|---|---|
-| Encrypted jars and answers, dates, who was let in | Jar makers and members, people named in answers | Running the jar, Art. 6(1)(b); for people named in it, legitimate interest, Art. 6(1)(f) | 1 year after opening; unanswered requests 30 days after | Cloudflare |
+| Encrypted jars and answers, dates, note layout, who was let in | Jar makers and members, people named in answers | Running the jar, Art. 6(1)(b); for people named in it, legitimate interest, Art. 6(1)(f) | 1 year after opening; unanswered requests 30 days after | Cloudflare |
 | Email address, email setting, sessions, time of the last email about join requests | Account holders | Sign-in, join request and opening emails, Art. 6(1)(b) | Until deleted; unused accounts 1 year, or 30 days if the address was never confirmed | Cloudflare, Resend |
 | Keys to their jars, encrypted with a password or passkey we never get; hash of a proof made from the password; number and time of recent wrong tries; public keys of passkeys with date and use count | Account holders who choose one | Signing in and opening jars on other devices, Art. 6(1)(b) | Until the account is deleted | Cloudflare |
 | IP address for rate limits, error logs without ids | Visitors | Security, Art. 6(1)(f) | About a minute; logs up to 7 days | Cloudflare |

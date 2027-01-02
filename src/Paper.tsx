@@ -28,7 +28,7 @@ gsap.ticker.lagSmoothing(0);
 export function Paper({ question, answer, name, color, ref, children }: { question: string; color: string; answer: string; name: string; ref?: RefObject<HTMLDivElement | null>; children?: ReactNode }) {
   return (
     <div className={`paper ${color}`} ref={ref} aria-hidden={children ? undefined : true}>
-      <div className="paper-third paper-top"><span className="paper-front">{question}</span><span className="paper-back" aria-hidden="true">{name}</span></div>
+      <div className="paper-third paper-top"><span className="paper-front">{question}</span><span className="paper-cover" aria-hidden="true"><span className="paper-back">{name}</span></span></div>
       <div className="paper-third paper-mid"><span className="paper-front hand">{answer}</span></div>
       <div className="paper-third paper-low">{children ? <span className="paper-front"><span>{children}</span></span> : <span className="paper-front hand">{name}</span>}<span className="paper-back" aria-hidden="true" /></div>
     </div>

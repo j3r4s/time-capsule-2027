@@ -120,9 +120,10 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .own-1 .paper-top .paper-front { padding-top: 34px; background: url(./papers/band.svg) 0 0 / 100% 18px no-repeat, var(--paper); }
 .own-1 .paper-low .paper-front { padding-bottom: 32px; background: url(./papers/band.svg) 0 100% / 100% 18px no-repeat, var(--paper); }
 .own-1 .paper-mid .paper-front { background: color-mix(in srgb, var(--paper) 97%, var(--ink)); }
-.own-2 .paper-mid .paper-front { background: #1a317f; box-shadow: inset 2px 0 var(--edge), inset -2px 0 var(--edge); }
-.own-2 .paper-top .paper-front { padding-right: 52px; background: url(./papers/confetti-top.svg) 100% 0 no-repeat, var(--slip); box-shadow: inset 2px 0 var(--edge), inset -2px 0 var(--edge), inset 0 2px var(--edge); }
-.own-2 .paper-low .paper-front { padding-right: 52px; padding-bottom: 28px; background: url(./papers/confetti-bottom.svg) 100% 100% no-repeat, var(--slip); box-shadow: inset 2px 0 var(--edge), inset -2px 0 var(--edge), inset 0 -2px var(--edge); }
+.own-2 .paper-mid .paper-front { background: #1a317f; box-shadow: inset 0 1px #ffffff1f; }
+.own-2 .paper-top .paper-front { padding-right: 52px; background: url(./papers/confetti-top.svg) 100% 0 no-repeat, var(--slip); box-shadow: inset 0 2px var(--edge); }
+.own-2 .paper-low .paper-front { padding-right: 52px; padding-bottom: 28px; background: url(./papers/confetti-bottom.svg) 100% 100% no-repeat, var(--slip); box-shadow: inset 0 -2px var(--edge); }
+.own-2 .paper-third { filter: drop-shadow(2px 0 var(--edge)) drop-shadow(-2px 0 var(--edge)); }
 .own-3 .paper-top::before { left: 18px; top: -42px; width: 78px; transform: rotate(-7deg); }
 .note-open:has(.own-3) { padding-top: 60px; }
 
@@ -137,14 +138,22 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .is-held .how-steps li { grid-area: 1 / 1; justify-content: start; }
 .paper { isolation: isolate; width: 260px; color: var(--ink); }
 .paper-third { position: relative; height: 86px; }
+/* The folds overlap by a pixel, or what lies behind shows through between them. */
+.paper > .paper-third + .paper-third, .letter .part .part { margin-top: -1px; }
 .paper-top { transform-origin: 50% 100%; z-index: 2; }
 .paper-low { transform-origin: 50% 0; z-index: 1; }
 .paper-front, .paper-back { position: absolute; inset: 0; display: grid; place-items: center start; padding: 12px 20px; background: var(--slip); font-weight: 600; line-height: 1.25; overflow: hidden; overflow-wrap: anywhere; }
+/* Every fold has the same torn sides, so they line up. The crown and the cloth reach over them. */
+.paper :is(.paper-front, .paper-back) { -webkit-mask: var(--torn); mask: var(--torn); }
+.paper-cover { position: absolute; left: 0; right: 0; top: 0; height: var(--top, 100%); }
+.paper:is(.own-0, .own-3) .paper-cover { isolation: isolate; }
+.paper:is(.own-0, .own-3) .paper-cover .paper-back { background: none; -webkit-mask: none; mask: none; }
+.paper:is(.own-0, .own-3) .paper-cover::after { content: ""; display: block; position: absolute; z-index: -1; inset: 0; height: auto; background: color-mix(in srgb, var(--slip) 94%, var(--ink)); -webkit-mask: var(--torn); mask: var(--torn); }
 .paper-front.hand { font-size: 1.25rem; }
 .paper-low .paper-front { place-items: center end; }
 .paper-mid .paper-front { background: color-mix(in srgb, var(--slip) 97%, var(--ink)); }
 .paper-back { background: color-mix(in srgb, var(--slip) 94%, var(--ink)); transform: scaleY(-1); place-items: center; font: 600 1.375rem/1.2 "Shantell Sans Variable", cursive; }
-.paper-third:not(.is-turned) .paper-back, .is-turned .paper-front { visibility: hidden; }
+.paper-third:not(.is-turned) :is(.paper-back, .paper-cover), .is-turned .paper-front { visibility: hidden; }
 
 .world { width: min(100%, 1200px); min-height: 560px; margin: 0 auto; padding: 72px 24px; display: grid; gap: 40px; }
 .world p { margin-top: 12px; }
@@ -269,17 +278,39 @@ textarea { resize: vertical; }
 .own-paper { min-width: 0; margin: 32px 0 0; padding: 0; border: 0; }
 .own-paper legend { padding: 0; font: 400 1.5rem/1.12 "Bagel Fat One", sans-serif; }
 .own-paper p { margin: 10px 0 14px; }
-.own-paper label { position: relative; isolation: isolate; display: grid; grid-template-columns: 20px 1fr auto 62px; align-items: center; gap: 0 14px; min-height: 68px; margin: 0 0 8px; padding: 8px 18px; cursor: var(--point); }
-/* Each choice is a torn strip. The chosen one is as blue as the wall, so it looks the way it will in the jar. */
-.own-paper label::before { content: ""; position: absolute; z-index: -1; inset: 0; background: #e6ebfb; -webkit-mask: var(--torn); mask: var(--torn); transition: background-color .15s var(--ease); }
-.own-paper label:nth-of-type(even)::before { transform: scaleX(-1); }
-.own-paper label:has(:checked) { color: #fff; }
-.own-paper label:has(:checked)::before { background: var(--wall); }
-.own-paper input { width: 20px; height: 20px; margin: 0; accent-color: var(--wall); }
-.own-paper :checked { accent-color: var(--yellow); }
-.own-paper :checked:focus-visible { outline-color: var(--yellow); }
-.own-paper .slip { position: relative; opacity: 1; cursor: inherit; touch-action: auto; }
+.own-paper label, .note-choice label { position: relative; isolation: isolate; display: grid; grid-template-columns: 20px 1fr auto 62px; align-items: center; gap: 0 14px; min-height: 68px; margin: 0 0 8px; padding: 8px 18px; color: var(--ink); cursor: var(--point); }
+/* Each choice is a torn strip. The chosen one is blue, so it looks the way it will in the jar. */
+.own-paper label::before, .note-choice label::before { content: ""; position: absolute; z-index: -1; inset: 0; background: #e6ebfb; -webkit-mask: var(--torn); mask: var(--torn); transition: background-color .15s var(--ease); }
+.own-paper label:nth-of-type(even)::before, .note-choice label:nth-of-type(even)::before { transform: scaleX(-1); }
+.own-paper label:has(:checked), .note-choice label:has(:checked) { color: #fff; }
+.note-choice label:has(:checked)::before { background: var(--ink); }
+.own-paper label:has(:checked)::before, .sheet .note-choice label:has(:checked)::before { background: var(--wall); }
+.own-paper input, .note-choice input { width: 20px; height: 20px; min-height: 0; padding: 0; margin: 0; accent-color: var(--wall); cursor: inherit; }
+.own-paper :checked, .note-choice :checked { accent-color: var(--yellow); }
+.note-choice input:focus-visible { outline-color: var(--wall); }
+.own-paper :checked:focus-visible, .note-choice :checked:focus-visible { outline-color: var(--yellow); }
+.own-paper .slip, .note-choice .slip { position: relative; opacity: 1; cursor: inherit; touch-action: auto; }
 @media (max-width: 379px) { .own-paper label { grid-template-columns: 20px 1fr 62px; } .own-paper .slip { grid-area: 2 / 2 / auto / 4; justify-self: start; margin-top: 6px; } .own-paper label .own-lid { grid-area: 1 / 3; } }
+.note-choice { min-width: 0; width: 100%; }
+.controls .note-choice { flex-basis: 100%; margin: 12px 0; }
+.note-choice legend { margin: 0 0 10px; }
+.note-choice label { grid-template-columns: 20px 1fr; gap: 8px 12px; margin: 0 0 10px; padding: 12px 18px; font-weight: 450; }
+.note-choice label:last-of-type { margin-bottom: 0; }
+.note-choice[aria-busy=true] label { opacity: .6; cursor: progress; }
+.note-choice-text { display: grid; gap: 2px; min-width: 0; }
+.note-choice-text b { font-weight: 600; }
+.note-choice-text span { font-size: .9375rem; color: var(--ink-soft); }
+.note-choice label:has(:checked) .note-choice-text span { color: var(--on-wall-soft); }
+.note-choice-draw { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.note-choice .slip { font-size: 12px; line-height: 15px; padding: 5px 10px; }
+.note-choice-draw .slip:nth-child(1) { transform: rotate(-4deg); }
+.note-choice-draw .slip:nth-child(2) { transform: rotate(5deg); }
+.note-choice-draw .slip:nth-child(3) { transform: rotate(-2deg); }
+.note-choice-draw .slip:only-child { transform: rotate(-2deg); }
+@media (min-width: 440px) {
+  .note-choice label { grid-template-columns: 20px 1fr auto; gap: 0 14px; }
+  .note-choice-draw { grid-column: 3; justify-content: center; width: 98px; }
+}
 .own-lid { width: 62px; height: auto; overflow: visible; }
 .check input { width: 20px; height: 20px; accent-color: var(--wall); }
 .prose h2 { font-size: 1.375rem; margin: 28px 0 8px; }
@@ -388,27 +419,15 @@ textarea { resize: vertical; }
 .letter:not(.is-now) { cursor: var(--point); user-select: none; -webkit-user-select: none; }
 .letter.is-now::after { content: ""; position: absolute; top: 100%; width: 1px; height: calc(var(--bar, 104px) + 16px); }
 .letter .part { transform-origin: 50% 0; }
-/* The folds overlap by a pixel, or what lies behind shows through between them. */
-.letter .part .part { margin-top: -1px; }
 .letter .part.is-over > .part { visibility: hidden; }
 .letter .paper-third { height: auto; z-index: auto; }
 .letter .paper-front { position: relative; inset: auto; align-content: center; gap: 2px; min-height: 76px; padding: 12px 24px; font-size: .9375rem; }
 .letter .paper-front .hand { font-size: 1.3125rem; font-weight: 500; line-height: 1.3; }
-.letter .paper-third:not(.is-turned) .paper-cover { visibility: hidden; }
-/* Every fold has the same torn sides, so they line up. The crown and the cloth reach over them. */
-.letter :is(.paper-front, .paper-back) { -webkit-mask: var(--torn); mask: var(--torn); }
-.letter:is(.own-0, .own-3) .paper-cover { isolation: isolate; }
-.letter:is(.own-0, .own-3) .paper-cover .paper-back { background: none; -webkit-mask: none; mask: none; }
-.letter .paper-mid .paper-front { box-shadow: inset 0 1px #14286f1f; }
+.letter:not(.own-2) .paper-mid .paper-front { box-shadow: inset 0 1px #14286f1f; }
 .letter .part .part:nth-child(even) > .paper-mid .paper-front { background: var(--slip); }
-.letter.own-2 .paper-mid .paper-front { background: #1a317f; box-shadow: inset 0 1px #ffffff1f; }
-.letter.own-2 .paper-top .paper-front { box-shadow: inset 0 2px var(--edge); } .letter.own-2 .paper-low .paper-front { box-shadow: inset 0 -2px var(--edge); }
-.letter.own-2 .paper-third { filter: drop-shadow(2px 0 var(--edge)) drop-shadow(-2px 0 var(--edge)); }
 .letter .paper-low .paper-front { place-items: center end; font-weight: 500; text-align: right; }
 .letter .paper-low b { font: 650 1.5rem/1.3 "Shantell Sans Variable", cursive; }
-.letter .paper-cover { position: absolute; left: 0; right: 0; top: 0; height: var(--top, 100%); }
 .letter .paper-cover::before, .letter .paper-cover::after { display: none; }
-.letter:is(.own-0, .own-3) .paper-cover::after { content: ""; display: block; position: absolute; z-index: -1; inset: 0; height: auto; background: color-mix(in srgb, var(--slip) 94%, var(--ink)); -webkit-mask: var(--torn); mask: var(--torn); }
 .is-asked { padding: 0 .2em; margin: 0 -.2em; background: linear-gradient(177deg, #0000 12%, var(--mark, var(--yellow)) 13% 88%, #0000 89%); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .paper-1 { --mark: #fff; } .own-1 { --mark: var(--yellow); } .own-2 { --mark: #4d6bd6; }
 .reading-actions { position: fixed; z-index: 1; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 24px; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); pointer-events: auto; background: #152c7b; text-align: center; transition: opacity .2s; }

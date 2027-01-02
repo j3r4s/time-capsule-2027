@@ -36,7 +36,7 @@ before(async () => {
     AUTH_LIMIT: { limit: async () => { strict++; return { success: !limited }; } }, WRITE_LIMIT: limiter, STATS_LIMIT: limiter,
     ASSETS: { fetch: async () => new Response(readFileSync(new URL('../index.html', import.meta.url), 'utf8')) },
   };
-  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails', '0005_password_passkeys', '0006_confirmed', '0007_owner_paper', '0008_countries'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('\n');
+  const sql = ['0001_init', '0002_encrypted', '0003_colors_vaults', '0004_join_mails', '0005_password_passkeys', '0006_confirmed', '0007_owner_paper', '0008_countries', '0009_split'].map((f) => readFileSync(new URL(`../migrations/${f}.sql`, import.meta.url), 'utf8').replace(/^--.*$/gm, '')).join('\n');
   await env.DB.batch(sql.split(/;[ \t]*(?:\n|$)/).map((s) => s.trim()).filter(Boolean).map((s) => env.DB.prepare(s)));
 });
 after(() => proxy.dispose());
@@ -107,6 +107,38 @@ test('a link alone shows no names, no answers and no head count, even after open
     // Someone still waiting sees only their own request.
     const { body } = await call('GET', `/api/capsules/${id}`, undefined, { token: mia.entryToken });
     assert.deepEqual([body.entries.map((e: any) => e.id), body.member, 'answers' in body.entries[0]], [[mia.id], false, false]);
+  }
+});
+
+test('split defaults to false and accepts only a boolean when making a jar', async () => {
+  const view = async (id: string) => (await call('GET', `/api/capsules/${id}`)).body;
+  assert.equal((await view((await make()).id)).split, false);
+  const data = await sealJar(key, 'Crew', ['Who wins?'], OPEN);
+  const create = (split: unknown) => call('POST', '/api/capsules', { data, openAt: OPEN, split });
+  for (const split of [true, false]) {
+    const { status, body } = await create(split);
+    assert.equal(status, 201);
+    assert.equal((await view(body.id)).split, split);
+  }
+  for (const bad of [null, 1, 'false', [], {}]) assert.equal((await create(bad)).status, 400);
+});
+
+test('only the maker can change split, even after the jar opens', async () => {
+  const { id, ownerToken } = await make(), path = `/api/capsules/${id}`;
+  const sam = (await join(id, 'Sam', { token: ownerToken })).body;
+  const view = async (token: string) => (await call('GET', path, undefined, { token })).body;
+  const change = (split: unknown, token?: string) => call('POST', path + '/split', { split }, { token });
+  assert.equal((await view(sam.entryToken)).member, true);
+  for (const token of [undefined, sam.entryToken]) assert.equal((await change(true, token)).status, 403);
+  for (const bad of [undefined, null, 0, 'true', [], {}]) assert.equal((await change(bad, ownerToken)).status, 400);
+  for (const t of [T0, LOCK, OPEN]) {
+    now = t;
+    const before = await view(ownerToken), split = t !== LOCK;
+    assert.equal(before.split, !split);
+    const res = await change(split, ownerToken);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { ...before, split });
+    assert.equal((await view(sam.entryToken)).split, split);
   }
 });
 

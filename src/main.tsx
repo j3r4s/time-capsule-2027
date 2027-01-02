@@ -12,6 +12,8 @@ import { moving } from './move.ts';
 import { closing, OLD_SITE, SENDER } from './year.ts';
 import { Jar } from './Jar.tsx';
 import { fold, HowItWorks, OpenNote, Paper, type Note } from './Paper.tsx';
+import { NoteChoice } from './NoteChoice.tsx';
+import { inJar, pieces, ROOM, total, type Piece } from './slips.ts';
 import { lift, Reading, type Read } from './Reading.tsx';
 import { Lid } from './Lid.tsx';
 import { Privacy, Report, Terms } from './Legal.tsx';
@@ -126,13 +128,14 @@ function NewJar() {
   const [rows, setRows] = useState(STARTERS.map((value, id) => ({ id, value })));
   const [added, setAdded] = useState(-1);
   const [date, setDate] = useState(`${YEAR}-12-31`);
+  const [split, setSplit] = useState(true);
   useEffect(() => seen('new'), []);
   const { busy, run, error } = useTask();
   const submit = (e: FormEvent) => {
     e.preventDefault();
     void run(async () => {
       const key = newKey(), openAt = Date.parse(`${date}T12:00:00Z`);
-      const { id, ownerToken } = await api<{ id: string; ownerToken: string }>('POST', '/capsules', { data: await sealJar(key, title, rows.map((r) => r.value), openAt), openAt });
+      const { id, ownerToken } = await api<{ id: string; ownerToken: string }>('POST', '/capsules', { data: await sealJar(key, title, rows.map((r) => r.value), openAt), openAt, split });
       saved.set(id, { key, ownerToken });
       seen('jar_made');
       go(jarLink(id, key));
@@ -153,6 +156,7 @@ function NewJar() {
         ))}
         {rows.length < 8 && <button type="button" className="quiet" onClick={() => { const id = next.current++; setAdded(id); setRows([...rows, { id, value: '' }]); }}>Add a question</button>}
       </fieldset>
+      <NoteChoice split={split} onPick={setSplit} />
       <label htmlFor="opens">When should it open?</label>
       <input id="opens" type="date" value={date} min={new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)} max={`${YEAR + 1}-12-31`} required onChange={(e) => setDate(e.target.value)} aria-describedby="opens-hint" />
       <p className="hint" id="opens-hint">Jars are meant to open on {OPENING_DAY}, so keep that date unless you have a reason to change it. You can’t move it later, because everyone’s answers are locked to it.</p>
@@ -298,13 +302,16 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
   const key = saved.get(id).key ?? location.hash.slice(1);
   const entry = c.entries.find((e) => e.mine), owner = c.owner;
   const inside = c.entries.filter((e) => e.approved);
-  const slips = (entry && !entry.approved ? [entry] : inside).map((e) => ({ id: e.id, text: e.name, color: e.color, mark: e.mark }));
+  const all = pieces(entry && !entry.approved ? [entry] : inside, c.questions.length, c.split), room = c.split ? ROOM : Infinity, by = (p: Piece) => c.entries.find((e) => e.id === p.entry)!;
+  const slips = (out: string[] = []) => inJar(all, out, room).map((p) => { const e = by(p); return { id: p.id, text: e.name, about: p.question === undefined ? undefined : c.questions[p.question], color: e.color, mark: e.mark }; });
   const joining = !entry && !c.locked;
   // Built from the jar on every render, so a note that is open while the jar opens changes too.
-  const note = (e: Entry): Note => ({ id: e.id, name: e.name, color: e.color, mark: e.mark, answers: e.answers ? c.questions.map((question, i) => ({ question, answer: e.answers![i] })) : [{ question: c.title, answer: e.answers === null ? 'This note is damaged and can’t be read.' : c.opened ? 'Still unlocking' : `Locked until ${day(c.openAt)}` }] });
-  const picked = c.entries.find((e) => e.id === open);
+  const note = (p: Piece): Note => { const e = by(p), only = p.question; return { id: p.id, name: e.name, color: e.color, mark: e.mark, answers: e.answers ? c.questions.map((question, i) => ({ question, answer: e.answers![i] })).filter((_, i) => only === undefined || i === only) : [{ question: only === undefined || e.answers === null ? c.title : c.questions[only], answer: e.answers === null ? 'This note is damaged and can’t be read.' : c.opened ? 'Still unlocking' : `Locked until ${day(c.openAt)}` }] }; };
+  const picked = all.find((p) => p.id === open);
   const unfolded = picked && <OpenNote note={note(picked)} onClose={() => setOpen('')} />;
   const people = `${inside.length} ${inside.length === 1 ? 'person' : 'people'}`;
+
+  const choice = owner && <NoteChoice split={c.split} busy={busy} onPick={(split) => run(async () => { await api('POST', `/capsules/${id}/split`, { split }, tokens(id)); await load(); })} />;
 
   const onSealed = async (p: { name: string; answer: string }, entryId: string) => {
     const synced = me ? sync().catch(() => {}) : undefined, fresh = await fetchJar(id);
@@ -338,24 +345,26 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
   }
   if (c.opened && c.member) {
     // From the jar or from an answer below. From an answer, that question is marked on every paper that follows.
-    const reading = read?.out.every((x) => inside.some((e) => e.id === x)) ? read : null;
+    const reading = read?.out.every((x) => all.some((p) => p.id === x)) ? read : null;
     const onRead = (id: string, question?: number) => {
       const from = lift(id), { activeElement } = document;
       if (reading?.out.includes(id)) return;
       if (!reading) back.current = activeElement instanceof HTMLElement && activeElement.closest('.side') ? () => activeElement : () => document.querySelector<HTMLElement>(`[data-slip="${id}"] button`);
       setRead({ out: [...(reading?.out ?? []), id], from, question: question ?? reading?.question });
     };
+    // With a note for each answer there is nothing else on it to mark.
+    const onAnswer = (e: Entry, i: number) => { const own = all.filter((p) => p.entry === e.id); if (c.split) onRead((own.find((p) => p.question === i) ?? own[0]).id); else onRead(e.id, i); };
     return (
       <div className="jar-page">
-        {reading && <Reading notes={inside.map(note)} read={reading} onRead={setRead} onDone={() => { flushSync(() => setRead(null)); back.current()?.focus({ preventScroll: true }); }} />}
-        <Jar slips={slips.filter((s) => !reading?.out.includes(s.id))} total={slips.length} closed={false} mark={c.mark} label="People in this jar" onOpen={(id) => onRead(id)} />
+        {reading && <Reading notes={all.map(note)} read={reading} onRead={setRead} onDone={() => { flushSync(() => setRead(null)); back.current()?.focus({ preventScroll: true }); }} />}
+        <Jar slips={slips(reading?.out)} total={total(all, room)} closed={false} mark={c.mark} label={c.split ? 'Notes in this jar' : 'People in this jar'} onOpen={(id) => onRead(id)} />
         <div className="side">
           <h1>The jar is open</h1><p className="written lead">{c.title}</p>
           {c.stuck && <p className="lead" role="status">The answers are still unlocking. This normally takes a few seconds, and the page updates by itself.</p>}
-          <p className="lead">Take a paper out of the jar, or choose an answer to read the rest of it.</p>
+          <p className="lead">{c.split ? 'Take a note out of the jar, or choose an answer to unfold it.' : 'Take a paper out of the jar, or choose an answer to read the rest of it.'}</p>
           {c.questions.map((q, i) => (
             <section key={i} className="reveal"><h2 className="written">{q}</h2><ul>{inside.map((e) => (
-              <li key={e.id}><button type="button" className={`slip-open ${paperColor(e.color, e.mark)}`} onClick={() => onRead(e.id, i)}>
+              <li key={e.id}><button type="button" className={`slip-open ${paperColor(e.color, e.mark)}`} onClick={() => onAnswer(e, i)}>
                 <span className="slip-paper" aria-hidden="true" />
                 <span className="hand">{e.answers ? e.answers[i] : e.answers === null ? 'This answer is damaged and can’t be read.' : 'Still locked'}</span>
                 <span className="slip-by"><span className="sr">, written by </span>{e.name}</span>
@@ -363,6 +372,7 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
             ))}</ul></section>
           ))}
           {owner && <Waiting c={c} reload={load} />}
+          {choice}{choice && error}
         </div>
       </div>
     );
@@ -371,7 +381,7 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
     <div className={joining ? 'jar-page is-joining' : 'jar-page'}>
       {flying && <div className="flying"><Paper ref={paper} question={c.questions[0]} answer={flying.answer} name={flying.name} color={flying.color} /></div>}
       {unfolded}
-      <Jar slips={slips} closed={!joining} mark={c.mark} label="People in this jar" onOpen={setOpen} />
+      <Jar slips={slips()} total={total(all, room)} closed={!joining} mark={c.mark} label={c.split ? 'Notes in this jar' : 'People in this jar'} onOpen={setOpen} />
       <div className="side">
         <h1 tabIndex={-1} className={justSealed ? undefined : 'written'}>{justSealed ? 'Your predictions are in' : c.title}</h1>
         {joining ? (
@@ -396,6 +406,7 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
         {(entry || owner) && !joining && (
           <KeepJar c={c} me={me} vault={vault} sync={sync} />
         )}
+        {!joining && choice}
         {(entry || owner) && (
           <div className="controls">
             {entry && <Confirm label="Delete my predictions" ask="Delete your predictions for good?" busy={busy} onYes={() => run(async () => { await api('DELETE', `/capsules/${id}/entries/${entry.id}`, undefined, tokens(id)); const s = saved.get(id); saved.set(id, { ...(s.entryId === entry.id && { entryId: undefined, entryToken: undefined, recovery: undefined }), spares: { ...s.spares, [entry.id]: undefined! } }); setJustSealed(false); await load(); })} />}

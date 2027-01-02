@@ -12,7 +12,8 @@ import { MIDDLE, push, shakeOnce, still, type Motion } from './shake.ts';
 const { Body, Composite, Constraint, Engine, Sleeping } = Matter;
 
 // `mark` is there only on the paper, and on the jars, of whoever runs the site.
-export type Slip = { id: string; text: string; color: number; mark?: number };
+// `about` is only read out, to tell apart the notes of one person.
+export type Slip = { id: string; text: string; about?: string; color: number; mark?: number };
 
 // With `onOpen`, tapping a slip opens it. Dragging one never does.
 // `total` counts the slips that are out as well, so the others keep their size.
@@ -145,7 +146,9 @@ export function Jar({ slips, total = slips.length, closed, mark, label, onOpen }
     if (!ready) return;
     const s = sim.current!;
     s.bodies.forEach((body, id) => { if (!slips.some((x) => x.id === id)) { Composite.remove(s.engine.world, body); s.bodies.delete(id); } });
+    // Many notes fall closer together, so nobody waits for the last one.
     let fresh = 0;
+    const gap = Math.max(24, Math.min(46, 900 / slips.length));
     for (const slip of slips) {
       const old = s.bodies.get(slip.id);
       if (old && marks.current.get(slip.id) === slip.mark) continue;
@@ -154,7 +157,7 @@ export function Jar({ slips, total = slips.length, closed, mark, label, onOpen }
       // Another special paper has another size. It changes where it lies.
       if (old) { drop(); Composite.remove(s.engine.world, old); }
       const n = old ? 0 : fresh++;
-      const body = old ? makeSlip(old.position.x, old.position.y, el.offsetWidth, el.offsetHeight, old.angle) : makeSlip(W / 2 + (Math.random() - 0.5) * 110, -20 - n * 46, el.offsetWidth, el.offsetHeight, (Math.random() - 0.5) * 0.8);
+      const body = old ? makeSlip(old.position.x, old.position.y, el.offsetWidth, el.offsetHeight, old.angle) : makeSlip(W / 2 + (Math.random() - 0.5) * 110, -20 - n * gap, el.offsetWidth, el.offsetHeight, (Math.random() - 0.5) * 0.8);
       s.bodies.set(slip.id, body);
       Composite.add(s.engine.world, body);
     }
@@ -240,7 +243,7 @@ export function Jar({ slips, total = slips.length, closed, mark, label, onOpen }
           {slips.map((s) => (
             <li key={s.id} data-slip={s.id} className={`slip ${paperColor(s.color, s.mark)}`} onPointerDown={(e) => pick(e, s.id)} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} onLostPointerCapture={drop}
               // detail is 0 for the keyboard and screen readers, which never drag.
-              onClick={(e) => { if (e.detail === 0 || !press.current.moved) onOpen?.(s.id); }}><span className="slip-paper" aria-hidden="true" />{onOpen ? <button type="button" aria-label={s.mark === undefined ? undefined : `${s.text}, made this website`}>{s.text}</button> : s.text}</li>
+              onClick={(e) => { if (e.detail === 0 || !press.current.moved) onOpen?.(s.id); }}><span className="slip-paper" aria-hidden="true" />{onOpen ? <button type="button" aria-label={[s.text, s.about, s.mark !== undefined && 'made this website'].filter(Boolean).join(', ')}>{s.text}</button> : s.text}</li>
           ))}
         </ul>
         <svg className="jar-shine" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">

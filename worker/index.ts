@@ -31,7 +31,7 @@ const HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 
-type Capsule = { id: string; data: string; owner_hash: string; user_id: string | null; claimed: number; lock_at: number; open_at: number };
+type Capsule = { id: string; split: number; data: string; owner_hash: string; user_id: string | null; claimed: number; lock_at: number; open_at: number };
 type Entry = { id: string; name: string; answers: string; released: string | null; token_hash: string; user_id: string | null; claimed: number; approved: number; color: number };
 type Viewer = { user: User | null; hashes: string[] };
 type User = { id: string; email: string; remind: number; confirmed: number; session: string; expires_at: number };
@@ -67,6 +67,10 @@ const wrote = (v: Viewer, e: Entry) => Boolean(v.user && e.user_id === v.user.id
 function sealed(value: unknown, max: number) {
   if (typeof value !== 'string' || value.length < 38 || value.length > max || !/^[\w-]+$/.test(value)) throw new HttpError(400, 'That was not encrypted properly. Reload the page and try again.');
   return value;
+}
+function splitNotes(value: unknown) {
+  if (typeof value !== 'boolean') throw new HttpError(400, 'Choose one note per person or one per answer.');
+  return Number(value);
 }
 function emailAddress(value: unknown) {
   const s = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -163,7 +167,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     return agreed ?? found[0] ?? null;
   }
 
-  // Strangers with the link get only what the join form needs. Names go to approved people,
+  // Strangers with the link get only what the join form needs, and how the notes go in. Names go to approved people,
   // answers go to approved people after opening. Everything here is still ciphertext.
   async function view(env: Env, c: Capsule, v: Viewer) {
     const now = clock(), opened = now >= c.open_at, owner = owns(v, c);
@@ -173,7 +177,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     // Found through the account, never through a name. Without a chosen paper, each jar always shows the same one.
     const mark = (x: Capsule | Entry) => boss && boss.paper !== NO_PAPER && x.user_id === boss.id && !x.claimed && { mark: boss.paper ?? [...c.id].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % OWN_PAPERS };
     return {
-      id: c.id, data: c.data, lockAt: c.lock_at, openAt: c.open_at, now, locked: now >= c.lock_at, opened, owner, member, ...mark(c),
+      id: c.id, data: c.data, split: Boolean(c.split), lockAt: c.lock_at, openAt: c.open_at, now, locked: now >= c.lock_at, opened, owner, member, ...mark(c),
       ...(opened && member && { beacon: await beacon(env, c.open_at) }),
       entries: results.filter((e) => owner || wrote(v, e) || (member && e.approved)).map((e) => ({
         id: e.id, name: e.name, mine: wrote(v, e), approved: Boolean(e.approved), color: e.color, ...mark(e),
@@ -445,7 +449,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
   }
 
   async function createCapsule(req: Request, env: Env, user: User | null): Promise<Result> {
-    const body = await readJson(req);
+    const body = await readJson(req), { split = false } = body;
     const data = sealed(body.data, LIMITS.data), openAt = body.openAt;
     const now = clock(), year = yearAt(now), closes = closing(year), local = env.SITE_URL.startsWith('http://localhost:');
     if (now >= closes) throw new HttpError(403, `It is too late to make a jar for ${year}.`);
@@ -455,8 +459,8 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     }
     const lockAt = Math.min(closes, openAt);
     const id = secret(12), ownerToken = secret(24);
-    await env.DB.prepare('INSERT INTO capsules (id, data, owner_hash, user_id, lock_at, open_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, data, await sha256(ownerToken), user?.id ?? null, lockAt, openAt, now).run();
+    await env.DB.prepare('INSERT INTO capsules (id, data, owner_hash, user_id, lock_at, open_at, created_at, split) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, data, await sha256(ownerToken), user?.id ?? null, lockAt, openAt, now, splitNotes(split)).run();
     return { status: 201, data: { id, ownerToken } };
   }
 
@@ -542,7 +546,7 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     if (path.startsWith('/api/owner/')) return ownerOnly(req, env, url, user);
     if (path === '/api/capsules' && req.method === 'POST') return createCapsule(req, env, user);
 
-    const [, id, action, entryId, change] = path.match(/^\/api\/capsules\/([\w-]+)(?:\/(entries|lock)(?:\/([\w-]+)(?:\/(approve|release))?)?)?$/) ?? [];
+    const [, id, action, entryId, change] = path.match(/^\/api\/capsules\/([\w-]+)(?:\/(entries|lock|split)(?:\/([\w-]+)(?:\/(approve|release))?)?)?$/) ?? [];
     if (!id) throw new HttpError(404, 'Not found.');
     const c = await findCapsule(env, id);
     const v: Viewer = { user, hashes: await heldHashes(req) };
@@ -558,6 +562,12 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
     if (action === 'lock' && !entryId && req.method === 'POST') {
       if (!owner) throw new HttpError(403, 'Only the person who made this jar can close it.');
       await env.DB.prepare('UPDATE capsules SET lock_at = min(lock_at, ?) WHERE id = ?').bind(clock(), id).run();
+      return { data: await view(env, await findCapsule(env, id), v) };
+    }
+    if (action === 'split' && !entryId && req.method === 'POST') {
+      if (!owner) throw new HttpError(403, 'Only the person who made this jar can change how notes are shown.');
+      const split = splitNotes((await readJson(req)).split);
+      await env.DB.prepare('UPDATE capsules SET split = ? WHERE id = ?').bind(split, id).run();
       return { data: await view(env, await findCapsule(env, id), v) };
     }
     if (action === 'entries' && entryId) {

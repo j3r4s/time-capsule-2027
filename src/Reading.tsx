@@ -6,7 +6,7 @@ import type { Note } from './Paper.tsx';
 // Reading an open jar. A paper comes out of the jar and unfolds. The next one comes out when you're done with it,
 // and the old one stays unfolded on a pile: next to the jar on a computer, under the new one on a phone.
 type From = { x: number; y: number; width: number; turn: number };
-// `out` has everyone whose paper is out of the jar, the one being read last.
+// `out` has every paper that is out of the jar, the one being read last.
 export type Read = { out: string[]; from?: From; question?: number };
 
 const slipOf = (id: string) => document.querySelector<HTMLElement>(`.jar [data-slip="${id}"]`);
@@ -16,8 +16,11 @@ export function lift(id: string): From | undefined {
   const box = el.getBoundingClientRect(), m = new DOMMatrix(getComputedStyle(el).transform);
   return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: el.offsetWidth * (document.querySelector('.jar')!.clientWidth / 320), turn: (Math.atan2(m.b, m.a) * 180) / Math.PI };
 }
-// A hand takes the one on top.
-const topmost = (ids: string[]) => ids.map((id) => ({ id, y: slipOf(id)?.getBoundingClientRect().y ?? Infinity })).reduce((a, b) => (b.y < a.y ? b : a)).id;
+// A hand takes the one on top. One that is still falling in comes last.
+function topmost(ids: string[]) {
+  const edge = document.querySelector('.jar')!.getBoundingClientRect().y;
+  return ids.map((id) => { const y = slipOf(id)?.getBoundingClientRect().y ?? 0; return { id, y: y > edge ? y : Infinity }; }).reduce((a, b) => (b.y < a.y ? b : a)).id;
+}
 
 const EYE = 900;
 // Each part hangs on the one above it. Folded up, it lies on top of that one and shows its back.
