@@ -1,28 +1,27 @@
-export const NO_ANSWER = 'No answer';
-// As many small notes as fit under the lid, even with long names. Another one drops in for each one taken out.
-export const ROOM = 40;
+// The notes of a jar: one for each person, or one for each of their answers.
 export type Piece = { id: string; entry: string; question?: number };
 
-export function pieces(entries: { id: string; answers?: string[] | null }[], questions: number, split: boolean): Piece[] {
+// All first answers, then all second ones, so the notes of one person don't come one after another.
+// The ids never depend on the answers, so a note stays the same one while answers unlock.
+export function pieces(entries: { id: string }[], questions: number, split: boolean): Piece[] {
   if (!split) return entries.map(({ id }) => ({ id, entry: id }));
-  const rows = Array.from({ length: Math.max(1, questions) }, () => [] as Piece[]);
-  for (const { id, answers } of entries) {
-    let added = false;
-    for (let question = 0; question < questions; question++) {
-      if (answers !== undefined && (!answers?.[question] || answers[question] === NO_ANSWER)) continue;
-      rows[question].push({ id: `${id}.${question}`, entry: id, question });
-      added = true;
-    }
-    if (!added) rows[0].push({ id: `${id}.0`, entry: id, question: 0 });
-  }
-  return rows.flat();
+  return Array.from({ length: questions }, (_, question) => entries.map(({ id }) => ({ id: `${id}.${question}`, entry: id, question }))).flat();
 }
 
-export function inJar(all: Piece[], out: string[], room = ROOM): Piece[] {
+// About how wide a small note is, counted in letters. Longer names are cut off.
+const width = (name: string) => Math.min(name.length, 17) + 2.5;
+
+// How many of the notes fit under the lid. Everyone always has at least one. Another one drops in for each one taken out.
+export function fitting(names: string[], people: number): number {
+  let count = 0, used = 0;
+  while (count < Math.min(names.length, 40) && (used += width(names[count])) <= 420) count++;
+  return Math.max(count, Math.min(names.length, people));
+}
+
+// Long names fill the jar like more notes would, so they get small earlier.
+export const crowd = (names: string[]) => Math.max(names.length, Math.ceil(names.reduce((sum, name) => sum + width(name), 0) / 8.3));
+
+export function inJar(all: Piece[], out: string[], room: number): Piece[] {
   const taken = new Set(out);
   return all.filter((piece) => !taken.has(piece.id)).slice(0, room);
-}
-
-export function total(all: Piece[], room = ROOM): number {
-  return Math.min(all.length, room);
 }

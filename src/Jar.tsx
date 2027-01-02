@@ -16,7 +16,7 @@ const { Body, Composite, Constraint, Engine, Sleeping } = Matter;
 export type Slip = { id: string; text: string; about?: string; color: number; mark?: number };
 
 // With `onOpen`, tapping a slip opens it. Dragging one never does.
-// `total` counts the slips that are out as well, so the others keep their size.
+// `total` counts the slips that are out as well, so the others keep their size. Long names can count for more.
 export function Jar({ slips, total = slips.length, closed, mark, label, onOpen }: { slips: Slip[]; total?: number; closed: boolean; mark?: number; label: string; onOpen?: (id: string) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);

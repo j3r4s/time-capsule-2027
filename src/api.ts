@@ -1,6 +1,5 @@
 import { isKey, newKey, random, seal, unseal } from './crypto.ts';
 import { lock, unlock } from './timelock.ts';
-import { NO_ANSWER } from './slips.ts';
 import { opening, yearAt } from './year.ts';
 
 export type Entry = { id: string; name: string; mine: boolean; approved: boolean; color: number; mark?: number; answers?: string[] | null };
@@ -92,7 +91,7 @@ export async function readAnswers(key: string, id: string, name: string, e: { an
   }
   // The name is sealed with the answers, so the server cannot swap who said what.
   if (!Array.isArray(v.answers) || v.name !== name) throw new Error('Mismatch');
-  return v.answers.map((a) => words(a, 200) ?? NO_ANSWER);
+  return v.answers.map((a) => words(a, 200) ?? 'No answer');
 }
 
 export async function fetchJar(id: string): Promise<Capsule> {
@@ -129,7 +128,7 @@ export async function fetchJar(id: string): Promise<Capsule> {
       if (spare && !raw.beacon && !e.released && Date.now() > jar.openAt + 86_400_000) {
         await api('POST', `/capsules/${id}/entries/${e.id}/release`, { answers: await seal(key, `${id}/released`, { name, answers }, 1024) }, tokens(id)).catch(() => {});
       }
-      return { ...e, name, answers: jar.questions.map((_, i) => answers[i] ?? NO_ANSWER) };
+      return { ...e, name, answers: jar.questions.map((_, i) => answers[i] ?? 'No answer') };
     } catch (err) {
       if (err instanceof StillLocked) { stuck = true; return { ...e, name, answers: undefined }; }
       return { ...e, name, answers: null };
