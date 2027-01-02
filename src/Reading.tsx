@@ -125,7 +125,7 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
     if (!fresh) { path(current).to(letter, { ...open(current), duration: 0.45, ease: 'power2.inOut' }).add(show); return; }
     const w = letter.offsetWidth, top = letter.querySelector<HTMLElement>('.paper-third')!.offsetHeight, { from } = read, goal = open(current);
     // Folded, the cover hides the first answer, so both are the same height.
-    letter.style.setProperty('--top', `${top}px`);
+    letter.style.setProperty('--cover', `${top}px`);
     const fold = unfold(letter).pause().eventCallback('onComplete', show);
     folds.current.get(current)?.kill(); folds.current.set(current, fold);
     const size = from ? from.width / w : 0.3, seen = from && from.y > -40;
