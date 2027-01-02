@@ -42,7 +42,7 @@ before(async () => {
 after(() => proxy.dispose());
 beforeEach(async () => {
   now = T0; mails = []; drandCalls = 0; drand = () => null; mailStatus = 200; limited = false; env.RESEND_API_KEY = 'test-key';
-  await env.DB.batch(['stats', 'countries', 'beacons', 'reminders', 'join_mails', 'entries', 'capsules', 'vaults', 'passkeys', 'challenges', 'sessions', 'login_tokens', 'users'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  await env.DB.batch(['stats', 'countries', 'world', 'beacons', 'reminders', 'join_mails', 'entries', 'capsules', 'vaults', 'passkeys', 'challenges', 'sessions', 'login_tokens', 'users'].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 type Opts = { cookie?: string; token?: string; origin?: string; site?: string };
@@ -605,21 +605,53 @@ test('only the account that runs the site gets the special paper and lid, and ev
   env.OWNER_EMAIL = 'boss@example.com';
 });
 
-test('a country shows only after 10 predictions, and nothing ties it to a person or a jar', async () => {
-  const send = (step: string, country?: string, kind = 'step') => worker.fetch(Object.assign(new Request(`${SITE}/api/seen`, { method: 'POST', body: JSON.stringify({ kind, step, source: 'direct' }), headers: { origin: SITE, 'content-type': 'application/json' } }), { cf: { country } }) as any, env);
+test('only new entries with counting on add to the country total', async () => {
+  const { id } = await make(), path = `/api/capsules/${id}/entries`;
+  const send = async (country: string, body: unknown, headers = {}, url = path) => {
+    const req = new Request(SITE + url, { method: 'POST', body: JSON.stringify(body), headers: { origin: SITE, 'content-type': 'application/json', ...headers } });
+    return (await worker.fetch(Object.assign(req, { cf: { country } }) as any, env)).status;
+  };
+  const paper = async () => ({ ...await entry(id, 'Sam'), count: true });
+  const first = await paper();
+  assert.equal(await send('SK', first), 201);
+  assert.equal(await send('SK', first), 201);
+  assert.equal(await send('SK', await paper()), 201);
+  assert.equal(await send('SK', { ...await paper(), name: 'Sam' }), 400);
+  assert.equal(await send('SK', await entry(id, 'Sam')), 201);
+  assert.equal(await send('SK', await paper(), { DNT: '1' }), 201);
+  assert.equal(await send('SK', await paper(), { 'Sec-GPC': '1' }), 201);
+  for (const country of ['XX', 'T1']) assert.equal(await send(country, await paper()), 201);
+  assert.equal(await send('SK', { kind: 'step', step: 'join_sent', source: 'direct' }, {}, '/api/seen'), 204);
+  assert.deepEqual((await env.DB.prepare('SELECT * FROM countries').all()).results, [{ country: 'SK', n: 2 }]);
+  await assert.rejects(env.DB.prepare('SELECT rowid FROM countries').all(), /rowid/);
+
+  await env.DB.prepare(`CREATE TRIGGER fail_count BEFORE INSERT ON countries BEGIN SELECT RAISE(FAIL, 'no count'); END`).run();
+  try {
+    const next = await paper();
+    assert.equal(await send('AT', next), 201);
+    assert.equal(await count('entries WHERE id = ?', next.id), 1);
+  } finally { await env.DB.prepare('DROP TRIGGER fail_count').run(); }
+});
+
+test('the daily list shows countries with at least 10 sets of predictions', async () => {
   const world = async () => (await call('GET', '/api/world')).body;
-  for (let i = 0; i < 9; i++) await send('join_sent', 'SK');
+  const run = () => worker.scheduled({} as any, env);
+  await env.DB.prepare(`INSERT INTO countries VALUES ('SK', 10), ('AT', 9)`).run();
   assert.deepEqual(await world(), []);
-  // Looking around, leaving and errors don't count, and neither do places that are no country.
-  for (const [step, country, kind] of [['home', 'SK'], ['join_sent', 'SK', 'exit'], ['join_sent', 'SK', 'error'], ['join_sent', 'T1'], ['join_sent', undefined]] as const) assert.equal((await send(step, country, kind)).status, 204);
-  assert.deepEqual(await world(), []);
-  await send('own_sealed', 'SK');
-  for (let i = 0; i < 12; i++) await send('join_sent', 'AT');
+  now += 23 * 3_600_000;
+  await run();
+  assert.deepEqual(await world(), ['SK']);
+  await env.DB.prepare(`UPDATE countries SET n = 10 WHERE country = 'AT'`).run();
+  now += 600_000;
+  await run();
+  assert.deepEqual(await world(), ['SK']);
+  now = T0 + 86_400_000;
+  assert.deepEqual(await world(), ['SK']);
+  await run();
   assert.deepEqual(await world(), ['AT', 'SK']);
-  assert.deepEqual(Object.keys((await env.DB.prepare('SELECT * FROM countries').all()).results[0]), ['day', 'country', 'n']);
   now = T0 + 732 * 86_400_000;
-  await worker.scheduled({} as any, env);
-  assert.deepEqual(await world(), []);
+  await run();
+  assert.deepEqual(await world(), ['AT', 'SK']);
 });
 
 test('the color migration spreads existing papers and changes nothing else', async () => {

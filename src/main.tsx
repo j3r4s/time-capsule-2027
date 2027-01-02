@@ -6,12 +6,13 @@ import Lenis from 'lenis';
 import { api, calm, COLORS, claimSaved, day, fetchJar, paperColor, jarLink, NoKey, OPENING_DAY, personalLink, readJar, saved, sealEntry, sealJar, tokens, YEAR, type Account, type Capsule, type Entry } from './api.ts';
 import { forgetVault, PASSWORD_MIN, setVaultPassword, signInWithPassword, signUp, syncVault, unlockVault, type Vault } from './vault.ts';
 import { addPasskey, canPasskey, signInWithPasskey } from './passkey.ts';
-import { failed, go, seen, watchExits } from './track.ts';
+import { counting, failed, go, seen, watchExits } from './track.ts';
 import { newKey } from './crypto.ts';
 import { moving } from './move.ts';
 import { closing, OLD_SITE, SENDER } from './year.ts';
 import { Jar } from './Jar.tsx';
 import { fold, HowItWorks, OpenNote, Paper, type Note } from './Paper.tsx';
+import { lift, Reading, type Read } from './Reading.tsx';
 import { Lid } from './Lid.tsx';
 import { Privacy, Report, Terms } from './Legal.tsx';
 import '@fontsource/bagel-fat-one/latin.css';
@@ -175,7 +176,7 @@ function Join({ c, asOwner, onSealed }: { c: Capsule; asOwner: boolean; onSealed
       const words = JSON.stringify([name, answers]);
       if (last.current?.words !== words) last.current = { words, ...await sealEntry(saved.get(c.id).key ?? location.hash.slice(1), c.id, name, answers, c.openAt) };
       const { body, recovery } = last.current;
-      await api('POST', `/capsules/${c.id}/entries`, body, tokens(c.id), 2);
+      await api('POST', `/capsules/${c.id}/entries`, counting() ? { ...body, count: true } : body, tokens(c.id), 2);
       saved.set(c.id, { entryId: body.id, entryToken: body.token, recovery });
       seen(asOwner ? 'own_sealed' : 'join_sent');
       await onSealed({ name, answer: answers[0] }, body.id);
@@ -261,6 +262,8 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
   const [flying, setFlying] = useState<{ name: string; answer: string; color: string } | null>(null);
   const [justSealed, setJustSealed] = useState(false);
   const [open, setOpen] = useState('');
+  const [read, setRead] = useState<Read | null>(null);
+  const back = useRef<() => HTMLElement | null>(() => null);
   const paper = useRef<HTMLDivElement>(null);
   const { busy, run, error } = useTask();
   const load = useCallback(async () => {
@@ -334,15 +337,28 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
     );
   }
   if (c.opened && c.member) {
+    // From the jar or from an answer below. From an answer, that question is marked on every paper that follows.
+    const onRead = (id: string, question?: number) => {
+      const from = lift(id), { activeElement } = document;
+      if (!read) back.current = activeElement instanceof HTMLElement && activeElement.closest('.side') ? () => activeElement : () => document.querySelector<HTMLElement>(`[data-slip="${id}"] button`);
+      setRead({ out: [...(read?.out ?? []), id], from, question: question ?? read?.question });
+    };
     return (
       <div className="jar-page">
-        {unfolded}
-        <Jar slips={slips} closed={false} mark={c.mark} label="People in this jar" onOpen={setOpen} />
+        {read?.out.every((x) => inside.some((e) => e.id === x)) && <Reading notes={inside.map(note)} read={read} onRead={setRead} onDone={() => { flushSync(() => setRead(null)); back.current()?.focus({ preventScroll: true }); }} />}
+        <Jar slips={slips.filter((s) => !read?.out.includes(s.id))} closed={false} mark={c.mark} label="People in this jar" onOpen={(id) => onRead(id)} />
         <div className="side">
           <h1>The jar is open</h1><p className="written lead">{c.title}</p>
           {c.stuck && <p className="lead" role="status">The answers are still unlocking. This normally takes a few seconds, and the page updates by itself.</p>}
+          <p className="lead">Take a paper out of the jar, or choose an answer to read the rest of it.</p>
           {c.questions.map((q, i) => (
-            <section key={i} className="reveal"><h2 className="written">{q}</h2><ul>{inside.map((e) => <li key={e.id} className={`slip-open ${paperColor(e.color, e.mark)}`}><span className="hand">{e.answers ? e.answers[i] : e.answers === null ? 'This answer is damaged and can’t be read.' : 'Still locked'}</span><span>{e.name}</span></li>)}</ul></section>
+            <section key={i} className="reveal"><h2 className="written">{q}</h2><ul>{inside.map((e) => (
+              <li key={e.id}><button type="button" className={`slip-open ${paperColor(e.color, e.mark)}`} onClick={() => onRead(e.id, i)}>
+                <span className="slip-paper" aria-hidden="true" />
+                <span className="hand">{e.answers ? e.answers[i] : e.answers === null ? 'This answer is damaged and can’t be read.' : 'Still locked'}</span>
+                <span className="slip-by"><span className="sr">, written by </span>{e.name}</span>
+              </button></li>
+            ))}</ul></section>
           ))}
           {owner && <Waiting c={c} reload={load} />}
         </div>

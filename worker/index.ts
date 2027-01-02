@@ -18,7 +18,7 @@ const TRIES = 10, TRIES_PAUSE = 15 * MIN; // wrong passwords per account. Email 
 const LINK_TRIES = 30; // for someone who also holds a link we sent to the address, so others can't lock them out
 const FRESH = 60 * MIN; // how long after signing in someone may change how the account is signed in to
 const CHALLENGE_TTL = 5 * MIN, PASSKEYS = 10;
-const SHOW_COUNTRY = 10; // predictions from a country before the start page shows it, so a pin never points at one person
+const SHOW_COUNTRY = 10; // sets of predictions before a country can appear on the start page
 const COOKIE = '__Host-session';
 // The special papers of whoever runs the site, drawn in src/style.css and src/Lid.tsx.
 const OWN_PAPERS = 4, NO_PAPER = -1;
@@ -485,6 +485,15 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       const latest = await findCapsule(env, c.id);
       throw new HttpError(403, now >= latest.lock_at ? 'This jar is already closed, so no one can add to it.' : approved ? `This jar is full. It holds ${LIMITS.people} people.` : 'Too many people are waiting to join. Ask the person who made this jar to go through the list.');
     }
+    if (body.count === true && req.headers.get('DNT') !== '1' && req.headers.get('Sec-GPC') !== '1') {
+      // Cloudflare derives the country from the internet address. Only the country goes into the total.
+      const country = (req as { cf?: { country?: string } }).cf?.country ?? '';
+      if (COUNTRIES.has(country)) {
+        try {
+          await env.DB.prepare('INSERT INTO countries (country, n) VALUES (?, 1) ON CONFLICT DO UPDATE SET n = n + 1').bind(country).run();
+        } catch { /* The entry is already saved. */ }
+      }
+    }
     return { status: 201, data: { approved: Boolean(approved) } };
   }
 
@@ -510,17 +519,11 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
       if (!['step', 'exit', 'error'].includes(kind as string) || !STEPS.includes(step as string) || !SOURCES.includes(source as string)) throw new HttpError(400, 'Unknown step.');
       await env.DB.prepare(`INSERT INTO stats (day, kind, step, source, device, n) VALUES (?, ?, ?, ?, ?, 1)
         ON CONFLICT DO UPDATE SET n = n + 1`).bind(new Date(clock()).toISOString().slice(0, 10), kind, step, source, device).run();
-      // Cloudflare works the country out from the internet address, which is not kept.
-      const country = (req as { cf?: { country?: string } }).cf?.country ?? '';
-      if (kind === 'step' && (step === 'join_sent' || step === 'own_sealed') && COUNTRIES.has(country)) {
-        await env.DB.prepare('INSERT INTO countries (day, country, n) VALUES (?, ?, 1) ON CONFLICT DO UPDATE SET n = n + 1').bind(new Date(clock()).toISOString().slice(0, 10), country).run();
-      }
       return { status: 204 };
     }
-    // Only which countries, in alphabetical order, never how many people.
     if (path === '/api/world' && req.method === 'GET') {
-      const { results } = await env.DB.prepare('SELECT country FROM countries GROUP BY country HAVING sum(n) >= ? ORDER BY country').bind(SHOW_COUNTRY).all<{ country: string }>();
-      return { data: results.map((r) => r.country) };
+      const list = await env.DB.prepare('SELECT countries FROM world WHERE id = 1').first<string>('countries');
+      return { data: JSON.parse(list ?? '[]') };
     }
     if (path === '/api/auth/request' && req.method === 'POST') return requestLogin(req, env, site!);
     if (path === '/api/auth/verify' && req.method === 'POST') return verifyLogin(req, env);
@@ -690,7 +693,11 @@ export function createWorker(clock: () => number = Date.now, post: typeof fetch 
         env.DB.prepare('DELETE FROM capsules WHERE open_at < ?').bind(now - 365 * DAY),
         env.DB.prepare(`DELETE FROM users WHERE created_at < CASE confirmed WHEN 1 THEN ? ELSE ? END AND NOT EXISTS (SELECT 1 FROM sessions WHERE user_id = users.id)
           AND NOT EXISTS (SELECT 1 FROM capsules WHERE user_id = users.id) AND NOT EXISTS (SELECT 1 FROM entries WHERE user_id = users.id)`).bind(now - 365 * DAY, now - 30 * DAY),
-        ...['stats', 'countries'].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE day < ?`).bind(new Date(now - 730 * DAY).toISOString().slice(0, 10))),
+        env.DB.prepare('DELETE FROM stats WHERE day < ?').bind(new Date(now - 730 * DAY).toISOString().slice(0, 10)),
+        // Publish once per UTC day so crossing the threshold isn't visible right away.
+        env.DB.prepare(`INSERT OR REPLACE INTO world (id, countries, day)
+          SELECT 1, (SELECT json_group_array(country) FROM (SELECT country FROM countries WHERE n >= ?1 ORDER BY country)), ?2
+          WHERE NOT EXISTS (SELECT 1 FROM world WHERE id = 1 AND day = ?2)`).bind(SHOW_COUNTRY, new Date(now).toISOString().slice(0, 10)),
       ]);
       // Keep unlock values as soon as jars open, so they stay readable even if drand is gone later.
       const { results } = await env.DB.prepare('SELECT DISTINCT open_at FROM capsules WHERE open_at <= ? AND open_at > ?').bind(now, now - 14 * DAY).all<{ open_at: number }>();

@@ -13,12 +13,15 @@ Controller: the person named on the site's privacy page, Slovakia
 | Keys to their jars, encrypted with a password or passkey we never get; hash of a proof made from the password; number and time of recent wrong tries; public keys of passkeys with date and use count | Account holders who choose one | Signing in and opening jars on other devices, Art. 6(1)(b) | Until the account is deleted | Cloudflare |
 | IP address for rate limits, error logs without ids | Visitors | Security, Art. 6(1)(f) | About a minute; logs up to 7 days | Cloudflare |
 | Daily step totals | Nobody identifiable | Improving the site, Art. 6(1)(f) | 2 years | Cloudflare |
+| One running total of sets of predictions per country | People who add predictions | Showing where predictions come from, Art. 6(1)(f) | No time limit | Cloudflare |
 
 Transfers to the US: Cloudflare and Resend, under the EU-US Data Privacy Framework and standard contractual clauses in their data processing addenda (cloudflare.com/cloudflare-customer-dpa, resend.com/legal/dpa). Database location: EU jurisdiction.
 
 Security: end-to-end encryption, time lock, owner approval, hashed tokens, emailed sign-in links, strict content security policy, rate limits.
 
-Legitimate interest check for the totals: no ids or addresses are stored, visitors can switch it off, and browser opt-out signals are respected.
+Cloudflare derives the country from the internet address. We don’t keep the address for this. Country totals have no date or link to a jar or account. Once a day we refresh the start page list of countries with at least 10 counted sets of predictions.
+
+The daily totals and country counts contain no visitor ids. Visitors can switch both off together. Both respect Do Not Track and Global Privacy Control.
 
 ## When a report comes in (Digital Services Act, Articles 16 to 18)
 
