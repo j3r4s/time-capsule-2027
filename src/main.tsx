@@ -73,7 +73,7 @@ function useTask() {
 function Confirm({ label, ask, busy, onYes }: { label: string; ask: string; busy: boolean; onYes: () => void }) {
   const [armed, setArmed] = useState(false);
   if (!armed) return <button type="button" className="quiet" onClick={() => setArmed(true)}>{label}</button>;
-  return <span className="confirm" role="group" aria-label={label}>{ask} <button type="button" className="quiet" disabled={busy} autoFocus onClick={onYes}>Yes, do it</button> <button type="button" className="quiet" onClick={() => setArmed(false)}>Keep it</button></span>;
+  return <span className="confirm" role="group" aria-label={label}>{ask} <button type="button" className="quiet" disabled={busy} onClick={onYes}>Yes, do it</button> <button type="button" className="quiet" autoFocus onClick={() => setArmed(false)}>Keep it</button></span>;
 }
 
 // Counts a part of the page once someone scrolls to it.
@@ -211,10 +211,11 @@ function Countdown({ c, onOpen }: { c: Capsule; onOpen: () => void }) {
     return () => clearInterval(timer);
   }, [c.openAt, skew]);
   const done = left <= 0;
-  useEffect(() => { if (done) { const t = setTimeout(onOpen, 1000); return () => clearTimeout(t); } }, [done, onOpen]);
-  const s = Math.max(0, Math.floor(left / 1000)), two = (n: number) => String(n).padStart(2, '0');
+  useEffect(() => { if (done) { const t = setTimeout(onOpen, 1000), again = setInterval(onOpen, 5000); return () => { clearTimeout(t); clearInterval(again); }; } }, [done, onOpen]);
+  const s = Math.max(0, Math.floor(left / 1000)), two = (n: number) => String(n).padStart(2, '0'), days = Math.floor(s / 86400);
+  if (done) return <p className="count" role="status">Opening the jar</p>;
   return (
-    <p className="count" role="timer"><span className="count-days">{Math.floor(s / 86400)}</span><span>days and <span className="num">{two(Math.floor(s / 3600) % 24)}:{two(Math.floor(s / 60) % 60)}:{two(s % 60)}</span> to go</span></p>
+    <p className="count" role="timer"><span className="count-days">{days}</span><span>{days === 1 ? 'day' : 'days'} and <span className="num">{two(Math.floor(s / 3600) % 24)}:{two(Math.floor(s / 60) % 60)}:{two(s % 60)}</span> to go</span></p>
   );
 }
 
@@ -234,7 +235,7 @@ function CopyLink({ label, link, title }: { label: string; link: string; title?:
     <div className="share">
       <label htmlFor={id}>{label}</label>
       <input id={id} ref={field} readOnly value={link} onFocus={(e) => e.target.select()} />
-      <button type="button" className={title ? 'button' : 'button second'} onClick={share}>{send ? 'Send the link' : copied ? 'Link copied' : 'Copy the link'}</button>
+      <button type="button" className={title ? 'button' : 'button second'} onClick={share}>{send ? 'Send the link' : copied ? 'Link copied' : title ? 'Copy the link' : 'Copy my personal link'}</button>
     </div>
   );
 }
@@ -284,14 +285,15 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
   const shown = Boolean(c && me), mine = c?.entries.filter((e) => e.mine).map((e) => e.id).join();
   useEffect(() => { if (shown) sync().catch(() => {}); }, [shown, mine, sync]);
   // Keeps requests and approvals fresh without a reload. A failed refresh keeps what is on screen.
+  const again = useCallback(() => { fetchJar(id).then(setC, () => {}); }, [id]);
   const live = Boolean(c && (c.stuck || !c.opened && (c.owner || c.entries.some((e) => e.mine && !e.approved))));
   useEffect(() => {
     if (!live) return;
-    const refresh = () => { if (!document.hidden) fetchJar(id).then(setC, () => {}); };
+    const refresh = () => { if (!document.hidden) again(); };
     const timer = setInterval(refresh, 30_000);
     document.addEventListener('visibilitychange', refresh);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [live, id]);
+  }, [live, again]);
 
   const place = !c ? '' : c.opened && c.member ? 'opened' : c.member && c.entries.some((e) => e.mine) ? 'member' : c.entries.length && !c.owner ? 'waiting' : c.locked && !c.owner ? 'not_member' : '';
   useEffect(() => { if (place) seen(place); }, [place]);
@@ -366,7 +368,7 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
         <div className="side">
           <h1>The jar is open</h1><p className="written lead">{c.title}</p>
           {c.stuck && <p className="lead" role="status">The answers are still unlocking. This normally takes a few seconds, and the page updates by itself.</p>}
-          <p className="lead">{c.split ? 'Take a note out of the jar, or choose an answer to unfold it.' : 'Take a paper out of the jar, or choose an answer to read the rest of it.'}</p>
+          <p className="lead">{c.split ? 'Take a paper out of the jar, or choose an answer to unfold it.' : 'Take a paper out of the jar, or choose an answer to read the rest of it.'}</p>
           {c.questions.map((q, i) => (
             <section key={i} className="reveal"><h2 className="written">{q}</h2><ul>{inside.map((e) => (
               <li key={e.id}><button type="button" className={`slip-open ${paperColor(e.color, e.mark)}`} onClick={() => onAnswer(e, i)}>
@@ -383,7 +385,7 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
     );
   }
   return (
-    <div className={joining ? 'jar-page is-joining' : 'jar-page'}>
+    <div className={joining || entry && !entry.approved && !c.member ? 'jar-page is-joining' : 'jar-page'}>
       {flying && <div className="flying"><Paper ref={paper} question={c.questions[0]} answer={flying.answer} name={flying.name} color={flying.color} /></div>}
       {unfolded}
       <Jar slips={slips()} total={size} closed={!joining} mark={c.mark} label={c.split ? 'Notes in this jar' : 'People in this jar'} onOpen={setOpen} />
@@ -404,7 +406,7 @@ function JarPage({ id, me, vault, sync }: { id: string } & VaultProps) {
           <>
             {owner && <Waiting c={c} reload={load} />}
             <p className="lead">{people} in the jar. It opens on {day(c.openAt)}.</p>
-            <Countdown c={c} onOpen={load} />
+            <Countdown c={c} onOpen={again} />
             {c.locked ? <p>Nobody new can join this jar.{!isKept(c, vault) && ' Keep the link, because you need it on opening day.'}</p> : <><h2>Get everyone else in</h2><p>They can add predictions until {day(c.lockAt)}. The key to your jar is in the link, so only send it to your group. {owner ? 'You let' : 'Whoever made the jar lets'} each person in.</p><CopyLink label="Your jar’s link" link={jarLink(id, key)} title={c.title} /></>}
           </>
         )}
@@ -675,9 +677,10 @@ function AccountPage({ me, reload, vault, sync }: { reload: Reload } & VaultProp
       <h1>My jars</h1>
       {vault?.status === 'locked' && <Password {...ways} vault={vault} />}
       {me.jars.length ? <ul className="jars">{me.jars.map((j) => <JarRow key={j.id} jar={j} vault={vault} />)}</ul> : <p>You don’t have any jars yet. Make one, or open a link a friend sent you.</p>}
-      {vault?.status === 'none' && <Password {...ways} vault={vault} />}
+      {vault?.status === 'none' && me.jars.length > 0 && <Password {...ways} vault={vault} />}
       {vault?.status === 'unknown' && me.jars.length > 0 && <p role="status">We couldn’t check which jars open on your other devices. <button type="button" className="quiet" disabled={busy} onClick={() => run(async () => { await sync(); })}>Try again</button></p>}
       <a className={vault?.status === 'locked' && me.jars.length ? 'button second' : 'button'} href="/new">Make a jar</a>
+      {vault?.status === 'none' && !me.jars.length && <Password {...ways} vault={vault} />}
       <div className="settings">
         <p>Signed in as {me.email}</p>
         {me.runsSite && <p><a href="/stats">Site statistics</a></p>}

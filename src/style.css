@@ -41,10 +41,11 @@ ul, ol { list-style: none; margin: 0; padding: 0; }
 .hand { font-family: "Shantell Sans Variable", cursive; }
 :focus-visible { outline: 3px solid var(--yellow); outline-offset: 3px; }
 
-.top, .foot { width: min(100%, 1200px); margin: 0 auto; padding: 20px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.top, .foot { width: min(100%, 1200px); margin: 0 auto; padding: 11px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .top a { text-decoration: none; font-weight: 550; }
+.top a, .foot a { display: inline-flex; align-items: center; min-height: 44px; }
 .brand { display: flex; align-items: center; gap: 10px; }
-.foot { padding-block: 32px; font-size: .9375rem; color: var(--on-wall-soft); }
+.foot { padding-block: 22px; font-size: .9375rem; color: var(--on-wall-soft); }
 
 .button { display: inline-flex; align-items: center; justify-content: center; min-height: 56px; margin-top: 28px; padding: 12px 28px; border: 0; border-radius: 10px; background: var(--yellow); color: var(--ink); font: 600 1.125rem/1.2 "Hanken Grotesk Variable", sans-serif; text-decoration: none; cursor: var(--point); transition: background-color .15s var(--ease), transform .15s var(--ease); }
 .button:hover { background: #ffe27a; }
@@ -263,9 +264,10 @@ textarea { resize: vertical; }
 
 .jars { margin-top: 20px; border-top: 1px solid #14286f24; }
 .jars li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 14px 0; border-bottom: 1px solid #14286f24; }
-.jars a { font-weight: 600; overflow-wrap: anywhere; }
+.jars a { display: flex; align-items: center; min-height: 44px; font-weight: 600; overflow-wrap: anywhere; }
+.jars li:has(a) { align-items: center; padding: 4px 0; }
 .jars span { flex: none; max-width: 100%; color: var(--ink-soft); }
-.jars .no-key { flex: 1 1 100%; color: var(--ink); }
+.jars .no-key { flex: 1 1 100%; padding-bottom: 10px; color: var(--ink); }
 .jar-password { margin: 28px 0; } .jar-password h2 { font-size: 1.5rem; } .jar-password h2 + p { margin-top: 10px; } .jar-password .quiet { margin: 12px 20px 0 0; }
 .ways { display: flex; flex-wrap: wrap; gap: 0 16px; } .ways .button { margin-top: 20px; }
 .sign-in h2 { margin-top: 36px; font-size: 1.5rem; } .sign-in h2 + p { margin-top: 10px; }
@@ -314,7 +316,7 @@ textarea { resize: vertical; }
 .own-lid { width: 62px; height: auto; overflow: visible; }
 .check input { width: 20px; height: 20px; accent-color: var(--wall); }
 .prose h2 { font-size: 1.375rem; margin: 28px 0 8px; }
-.foot nav { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.foot nav { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .prose a { overflow-wrap: anywhere; } .prose p + p, .prose .points, .prose .points + p { margin-top: 12px; }
 .points { padding-left: 20px; list-style: disc; } .points li + li { margin-top: 8px; }
 
@@ -434,6 +436,7 @@ textarea { resize: vertical; }
 .reading-actions .button { min-height: 48px; margin: 0; } .reading-actions .small { flex-basis: 100%; margin-top: 4px; }
 html:has(.reading) { overflow: hidden; }
 .side { transition: opacity .25s var(--ease); } .jar-page:has(.reading:not(.is-closing)) .side { opacity: 0; }
+.top, .foot { transition: opacity .25s var(--ease); } #root:has(.reading:not(.is-closing)) :is(.top, .foot) { opacity: .35; }
 @media (hover: hover), (min-width: 860px) { .swipe { display: none; } }
 @media (min-width: 860px) { .reading-shade { display: none; } .reading-actions { left: auto; right: max(24px, 50vw - 576px); width: calc((min(100vw, 1200px) - 120px) * .535); background: var(--table); } }
 .slip button:focus-visible { outline-color: var(--ink); outline-offset: 0; }

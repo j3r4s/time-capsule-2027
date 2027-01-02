@@ -77,7 +77,9 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
     // The same crooked place every time, so nothing jumps when the window changes.
     const odd = (n: number) => { const v = Math.sin((i + 1) * n) * 1000; return (v - Math.floor(v)) * 2 - 1; };
     const now = open(current), rotation = odd(12.9) * (wide() ? 9 : 5), lean = (rotation * Math.PI) / 180;
-    let scale = Math.min(0.95, (clientHeight - 120) / h), x = now.x + w / 2 + odd(78.2) * 9, y = clientHeight / 2 - 44 + odd(37.7) * 10;
+    // Never taller than the paper on top, or its text would stick out on both sides.
+    const top = el(current).offsetHeight;
+    let scale = Math.min(0.95, (clientHeight - 120) / h, (top * 0.95) / h), x = now.x + w / 2 + odd(78.2) * 9, y = now.y + top / 2 + odd(37.7) * 6;
     if (wide()) {
       const glass = document.querySelector('.jar-glass')!.getBoundingClientRect(), right = glass.x + glass.width * 0.93;
       scale = Math.max(0.24, Math.min(0.42, (now.x - right - 36) / w, 260 / h));
@@ -227,6 +229,7 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
     if (e.type === 'pointerup' && left.length && (Math.abs(by) > 90 || (Math.abs(by) > 24 && Math.abs(d.speed) > 0.5))) { thrown.current = Math.sign(by); next(); } else if (by) gsap.to(e.currentTarget, { ...open(current), duration: calm() ? 0 : 0.5, ease: 'back.out(1.8)' });
   };
 
+  const putBack = <button type="button" className={left.length ? 'quiet' : 'button'} onClick={close}>{out.length > 1 ? 'Put all back' : 'Put it back'}</button>;
   return (
     <div className="reading" ref={layer} role="region" aria-label="Reading the papers" data-lenis-prevent onScroll={() => out.slice(0, -1).forEach((id) => { if (!gsap.isTweening(el(id))) gsap.set(el(id), pile(id)); })}>
       <div className="reading-shade" onPointerDown={() => { pressed.current = true; }} onClick={() => { if (pressed.current) void close(); pressed.current = false; }} />
@@ -240,9 +243,9 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
         );
       })}
       <div className="reading-actions" ref={bar}>
-        <button type="button" className={left.length ? 'quiet' : 'button'} onClick={close}>{out.length > 1 ? 'Put all back' : 'Put it back'}</button>
+        {left.length > 0 && putBack}
         {out.length > 1 && <button type="button" className="quiet" onClick={back}>Previous</button>}
-        {left.length > 0 ? <button type="button" className="button" onClick={next}>Next paper</button> : null}
+        {left.length > 0 ? <button type="button" className="button" onClick={next}>Next paper</button> : putBack}
         <p className="small" role="status">{left.length ? `${left.length} left in the jar` : 'That was the last one'}{left.length > 0 && <span className="swipe">. Swipe for the next one.</span>}</p>
       </div>
     </div>
