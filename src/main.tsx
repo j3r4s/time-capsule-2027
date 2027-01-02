@@ -677,10 +677,9 @@ function AccountPage({ me, reload, vault, sync }: { reload: Reload } & VaultProp
       <h1>My jars</h1>
       {vault?.status === 'locked' && <Password {...ways} vault={vault} />}
       {me.jars.length ? <ul className="jars">{me.jars.map((j) => <JarRow key={j.id} jar={j} vault={vault} />)}</ul> : <p>You don’t have any jars yet. Make one, or open a link a friend sent you.</p>}
-      {vault?.status === 'none' && me.jars.length > 0 && <Password {...ways} vault={vault} />}
+      {vault?.status === 'none' && <Password {...ways} vault={vault} />}
       {vault?.status === 'unknown' && me.jars.length > 0 && <p role="status">We couldn’t check which jars open on your other devices. <button type="button" className="quiet" disabled={busy} onClick={() => run(async () => { await sync(); })}>Try again</button></p>}
       <a className={vault?.status === 'locked' && me.jars.length ? 'button second' : 'button'} href="/new">Make a jar</a>
-      {vault?.status === 'none' && !me.jars.length && <Password {...ways} vault={vault} />}
       <div className="settings">
         <p>Signed in as {me.email}</p>
         {me.runsSite && <p><a href="/stats">Site statistics</a></p>}
