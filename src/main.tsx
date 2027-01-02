@@ -638,7 +638,7 @@ function OwnPaper({ chosen, reload }: { chosen: number | null; reload: Reload })
         <label key={mark}>
           <input type="radio" name="own-paper" checked={shown === mark} onChange={() => pick(mark)} />
           <span>{mark === null ? 'A different one in each jar' : OWN_PAPERS[mark] ?? 'Off, like everyone else'}</span>
-          {mark !== null && <><span className={`slip ${paperColor(mark + 3, mark === NO_PAPER ? undefined : mark)}`} aria-hidden="true">You</span><Lid mark={mark === NO_PAPER ? undefined : mark} className="own-lid" /></>}
+          {mark !== null && <><span className={`slip ${paperColor(mark + 3, mark === NO_PAPER ? undefined : mark)}`} aria-hidden="true"><span className="slip-paper" />You</span><Lid mark={mark === NO_PAPER ? undefined : mark} className="own-lid" /></>}
         </label>
       ))}
       {error}

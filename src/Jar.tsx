@@ -240,7 +240,7 @@ export function Jar({ slips, total = slips.length, closed, mark, label, onOpen }
           {slips.map((s) => (
             <li key={s.id} data-slip={s.id} className={`slip ${paperColor(s.color, s.mark)}`} onPointerDown={(e) => pick(e, s.id)} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop} onLostPointerCapture={drop}
               // detail is 0 for the keyboard and screen readers, which never drag.
-              onClick={(e) => { if (e.detail === 0 || !press.current.moved) onOpen?.(s.id); }}>{onOpen ? <button type="button" aria-label={s.mark === undefined ? undefined : `${s.text}, made this website`}>{s.text}</button> : s.text}</li>
+              onClick={(e) => { if (e.detail === 0 || !press.current.moved) onOpen?.(s.id); }}><span className="slip-paper" aria-hidden="true" />{onOpen ? <button type="button" aria-label={s.mark === undefined ? undefined : `${s.text}, made this website`}>{s.text}</button> : s.text}</li>
           ))}
         </ul>
         <svg className="jar-shine" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
