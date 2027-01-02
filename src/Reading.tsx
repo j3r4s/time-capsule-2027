@@ -19,7 +19,7 @@ export function lift(id: string): From | undefined {
 // A hand takes the one on top. One that is still falling in comes last.
 function topmost(ids: string[]) {
   const edge = document.querySelector('.jar')!.getBoundingClientRect().y;
-  return ids.map((id) => { const y = slipOf(id)?.getBoundingClientRect().y ?? 0; return { id, y: y > edge ? y : Infinity }; }).reduce((a, b) => (b.y < a.y ? b : a)).id;
+  return ids.map((id) => { const y = slipOf(id)?.getBoundingClientRect().y ?? -Infinity; return { id, y: y > edge ? y : Infinity }; }).reduce((a, b) => (b.y < a.y ? b : a)).id;
 }
 
 const EYE = 900;

@@ -30,8 +30,9 @@ export function Jar({ slips, total = slips.length, closed, mark, label, onOpen }
   const grab = useRef<Matter.Constraint | null>(null);
   const press = useRef({ id: 0, x: 0, y: 0, moved: false });
   const expected = useRef<string[]>([]);
-  const marks = useRef(new Map<string, number | undefined>());
+  const looks = useRef(new Map<string, string>());
   expected.current = slips.map((s) => s.id);
+  const size = total > 24 ? 'is-tiny' : total > 9 ? 'is-small' : '';
 
   useLayoutEffect(() => {
     const fit = () => stage.current!.style.setProperty('--fit', String(root.current!.clientWidth / W));
@@ -151,10 +152,11 @@ export function Jar({ slips, total = slips.length, closed, mark, label, onOpen }
     const gap = Math.max(24, Math.min(46, 900 / slips.length));
     for (const slip of slips) {
       const old = s.bodies.get(slip.id);
-      if (old && marks.current.get(slip.id) === slip.mark) continue;
-      marks.current.set(slip.id, slip.mark);
+      const look = `${slip.mark} ${size}`;
+      if (old && looks.current.get(slip.id) === look) continue;
+      looks.current.set(slip.id, look);
       const el = stage.current!.querySelector<HTMLElement>(`[data-slip="${slip.id}"]`)!;
-      // Another special paper has another size. It changes where it lies.
+      // Another special paper has another size, and a fuller jar has smaller notes. They change where they lie.
       if (old) { drop(); Composite.remove(s.engine.world, old); }
       const n = old ? 0 : fresh++;
       const body = old ? makeSlip(old.position.x, old.position.y, el.offsetWidth, el.offsetHeight, old.angle) : makeSlip(W / 2 + (Math.random() - 0.5) * 110, -20 - n * gap, el.offsetWidth, el.offsetHeight, (Math.random() - 0.5) * 0.8);
@@ -164,7 +166,7 @@ export function Jar({ slips, total = slips.length, closed, mark, label, onOpen }
     s.bodies.forEach((b) => Sleeping.set(b, false));
     s.wake();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, ready, slips.map((s) => s.mark).join()]);
+  }, [key, ready, size, slips.map((s) => s.mark).join()]);
 
   const point = (e: PointerEvent) => {
     const box = root.current!.getBoundingClientRect(), scale = box.width / W;
@@ -228,7 +230,6 @@ export function Jar({ slips, total = slips.length, closed, mark, label, onOpen }
     s.wake();
   };
 
-  const size = total > 24 ? 'is-tiny' : total > 9 ? 'is-small' : '';
   return (
     <div className="jar" ref={root}>
       <div className={`jar-stage ${size}`} ref={stage}>
