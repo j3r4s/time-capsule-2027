@@ -30,9 +30,9 @@ export default function Globe() {
   const redraw = useRef(() => {});
   const svg = useRef<SVGSVGElement>(null);
   const [city, setCity] = useState(nearest);
-  const [from, setFrom] = useState<string[]>([]);
-  // Two pins make no world yet, so the globe stays as it was until there are three.
-  useEffect(() => { api<string[]>('GET', '/world').then((list) => setFrom(list.length > 2 ? list : []), () => {}); }, []);
+  const [from, setFrom] = useState<string[]>();
+  // The string joins the cities in the list, and real countries once there are three.
+  useEffect(() => { api<string[]>('GET', '/world').then((list) => setFrom(list.length > 2 ? list : []), () => setFrom([])); }, []);
 
   const globe = useRef<ReturnType<typeof createGlobe>>(undefined);
   const string = useRef(() => {});
@@ -54,10 +54,10 @@ export default function Globe() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // String from country to country, over the same globe. The pins take the place of the city dots.
+  // The string lies over the same globe. The pins take the place of the city dots.
   useEffect(() => {
-    if (!from.length || !globe.current) return;
-    const spots = from.map((c) => COUNTRIES.get(c)).filter((at) => at !== undefined), links = tie(spots), laid = { drawn: calm() ? 1 : 0 };
+    if (!from || !globe.current) return;
+    const spots = from.length ? from.map((c) => COUNTRIES.get(c)).filter((at) => at !== undefined) : CITIES.map((c) => c.at), links = tie(spots), laid = { drawn: calm() ? 1 : 0 };
     const pins = spots.map((at, i) => ({ at, className: `paper-${i % COLORS}` }));
     string.current = () => drawTwine(svg.current!, links, pins, { ...view.current, zoom: 1 }, canvas.current!.clientWidth, laid.drawn);
     globe.current.update({ markers: [] });
@@ -82,7 +82,7 @@ export default function Globe() {
     <section className="world">
       <div>
         <h2>Everyone opens it at the same time</h2>
-        <p>Jars open at 12:00 UTC. Pick a city to see what time that is there on {OPENING_DAY}.{from.length > 0 && ` Predictions have come in from ${from.length} countries so far.`}</p>
+        <p>Jars open at 12:00 UTC. Pick a city to see what time that is there on {OPENING_DAY}.{from && from.length > 0 && ` Predictions have come in from ${from.length} countries so far.`}</p>
         <ul className="cities">
           {CITIES.map((c, i) => (
             <li key={c.name}><button type="button" aria-pressed={i === city} onClick={() => go(i)}><span>{c.name}</span><span className="num">{opensIn(c.zone)}</span></button></li>
