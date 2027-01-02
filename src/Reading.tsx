@@ -144,19 +144,22 @@ export function Reading({ notes, read, onRead, onDone }: { notes: Note[]; read: 
     rest.forEach((x) => { x.inert = true; });
     hold(false);
     window.addEventListener('resize', again);
-    return () => { clearTimeout(later); [...rest, jar].forEach((x) => { x.inert = false; }); window.removeEventListener('resize', again); };
+    // Zoomed in, a finger moves over the paper instead of throwing it.
+    const view = window.visualViewport, zoom = () => layer.current?.style.setProperty('--touch', (view?.scale ?? 1) > 1.01 ? 'auto' : 'pan-y pinch-zoom');
+    view?.addEventListener('resize', zoom);
+    return () => { view?.removeEventListener('resize', zoom); clearTimeout(later); [...rest, jar].forEach((x) => { x.inert = false; }); window.removeEventListener('resize', again); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [out.join()]);
 
   // Answers that unlock while their paper is out make it longer.
-  const length = notes.map((n) => n.answers.length).join(), lengths = useRef(length);
+  const text = notes.map((n) => n.answers.map((a) => a.answer).join('\n')).join('\n\n'), texts = useRef(text);
   useLayoutEffect(() => {
-    if (lengths.current === length || busy.current) return;
-    lengths.current = length;
+    if (texts.current === text || busy.current) return;
+    texts.current = text;
     out.forEach((id) => { folds.current.get(id)?.kill(); folds.current.set(id, unfold(el(id)).progress(1).pause()); });
     place(); show();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [length, out.join()]);
+  }, [text, out.join()]);
 
   useEffect(() => { const running = [folds.current, moves.current]; return () => running.forEach((all) => all.forEach((line) => line.kill())); }, []);
 
